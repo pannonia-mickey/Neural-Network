@@ -1,0 +1,114 @@
+﻿using System;
+using System.Threading.Tasks;
+
+namespace NeuralNetwork
+{
+    public enum LossType 
+    {
+        MSE, 
+        BINARY_CROSS_ENTROPY, 
+        MULTICLASS_CROSS_ENTROPY
+    };
+
+    public interface ILossFunction
+    {
+        double Function(double[] output, double[] target);
+        Matrix Gradient(Matrix output, Matrix target);
+    }
+
+    public class LossFunctionFactory
+    {
+        public static ILossFunction Get(LossType lossType)
+        {
+            ILossFunction lossFunction = null;
+
+            switch (lossType)
+            {
+                case LossType.MSE:
+                    lossFunction = new MSE();
+                    break;
+                case LossType.BINARY_CROSS_ENTROPY:
+                    lossFunction = new BinaryCrossEntropy();
+                    break;
+                case LossType.MULTICLASS_CROSS_ENTROPY:
+                    lossFunction = new MulticlassCrossEntropy();
+                    break;
+            }
+
+            return lossFunction;
+        }
+    }
+
+    public abstract class LossFunctionBase : ILossFunction
+    {
+        public abstract double Function(double[] output, double[] target);
+        public abstract Matrix Gradient(Matrix output, Matrix target);
+
+        protected double CalculateCost(double[] output, double[] target, Func<double, double, double> lossFunction)
+        {
+            double sumValue = 0.0;
+
+            for (var i = 0; i < output.Length; i++)
+            {
+                sumValue += lossFunction(output[i], target[i]);
+            }
+
+            return (sumValue / output.Length);
+        }
+
+        protected Matrix GetLossGradient(Matrix output, Matrix target, Func<double, double, double> lossGradient)
+        {
+            var m = Matrix.Create(output.Rows, output.Columns);
+
+            Parallel.For(0, output.Rows, i =>
+            {
+                for (var j = 0; j < output.Columns; j++)
+                {
+                    m[i, j] = lossGradient(output[i, j], target[i, j]);
+                }
+            });
+
+            return m;
+        }
+    }
+
+
+    internal class MSE : LossFunctionBase
+    {
+        public override double Function(double[] output, double[] target)
+        {
+            return CalculateCost(output, target, (aL, y) => ((aL - y) * (aL - y)) / 2.0);
+        }
+
+        public override Matrix Gradient(Matrix output, Matrix target)
+        {
+            return GetLossGradient(output, target, (aL, y) => aL - y);
+        }
+    }
+
+    internal class BinaryCrossEntropy : LossFunctionBase
+    {
+        public override double Function(double[] output, double[] target)
+        {
+            return CalculateCost(output, target, (aL, y) => y * Math.Log(aL) + (1.0 - y) * Math.Log(1.0 - aL));
+        }
+
+        public override Matrix Gradient(Matrix output, Matrix target)
+        {
+            return GetLossGradient(output, target, (aL, y) => -((y / aL) - ((1.0 - y) / (1.0 - aL))));
+        }
+    }
+
+    internal class MulticlassCrossEntropy : LossFunctionBase
+    {
+        public override double Function(double[] output, double[] target)
+        {
+            return CalculateCost(output, target, (aL, y) => -(y * Math.Log(aL)));
+        }
+
+        public override Matrix Gradient(Matrix output, Matrix target)
+        {
+            return GetLossGradient(output, target, (aL, y) => aL - y);
+        }
+    }
+}
