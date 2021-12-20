@@ -1,6 +1,4 @@
 ﻿using System;
-using System.Linq;
-using System.Threading.Tasks;
 
 namespace NeuralNetwork
 {
@@ -60,198 +58,114 @@ namespace NeuralNetwork
         }
     }
 
-    internal abstract class ActivationBase : IActivation
+    internal class SigmoidActivation : IActivation
     {
-        public abstract Matrix Function(Matrix matrix);
-        public abstract Matrix Gradient(Matrix matrix);
-        
-        protected void LoopMatrix(Matrix matrix, Matrix newMatrix, Func<double, double> activation)
+        public Matrix Function(Matrix matrix)
         {
-            Parallel.For(0, matrix.Rows, x =>
-            {
-                for (var y = 0; y < matrix.Columns; y++)
-                {
-                    newMatrix[x, y] = activation(matrix[x, y]);
-                }
-            });
+            return matrix.Loop(z => 1.0 / (1.0 + Math.Exp(-z)));
+        }
+
+        public Matrix Gradient(Matrix matrix)
+        {
+            return matrix.Loop(z => z * (1.0 - z));
         }
     }
 
-    internal class SigmoidActivation : ActivationBase
+    internal class SoftmaxActivation : IActivation
     {
-        public override Matrix Function(Matrix matrix)
+        public Matrix Function(Matrix matrix)
         {
-            var newMatrix = Matrix.Create(matrix.Rows, matrix.Columns);
-            LoopMatrix(matrix, newMatrix, z => 1.0 / (1.0 + Math.Exp(-z)));
-            return newMatrix;
+            var maxValue = matrix.Max();
+            Matrix newMatrix = matrix.Loop(z => Math.Exp(z - maxValue));
+            var sumValue = newMatrix.Sum();
+            return newMatrix.Loop(z => z / sumValue);
         }
 
-        public override Matrix Gradient(Matrix matrix)
+        public Matrix Gradient(Matrix matrix)
         {
-            var newMatrix = Matrix.Create(matrix.Rows, matrix.Columns);
-            LoopMatrix(matrix, newMatrix, z => z * (1.0 - z));
-            return newMatrix;
+            return matrix.Loop(z => z * (1.0 - z));
         }
     }
 
-    internal class SoftmaxActivation : ActivationBase
+    internal class LinearActivation : IActivation
     {
-        public override Matrix Function(Matrix matrix)
+        public Matrix Function(Matrix matrix)
         {
-            var newMatrix = Matrix.Create(matrix.Rows, matrix.Columns);
-            var maxValue = GetMaxValue(matrix);
-            LoopMatrix(matrix, newMatrix, z => Math.Exp(z - maxValue));
-            var sumValue = GetSumValue(newMatrix);
-            LoopMatrix(newMatrix, newMatrix, z => z / sumValue);
-            return newMatrix;
+            return matrix.Loop(z => z);
         }
 
-        public override Matrix Gradient(Matrix matrix)
+        public Matrix Gradient(Matrix matrix)
         {
-            var newMatrix = Matrix.Create(matrix.Rows, matrix.Columns);
-            LoopMatrix(matrix, newMatrix, z => z * (1.0 - z));
-            return newMatrix;
-        }
-
-
-        private double GetMaxValue(Matrix matrix)
-        {
-            double[] maxValues = new double[matrix.Rows];
-
-            Parallel.For(0, matrix.Rows, x => {
-                maxValues[x] = double.MinValue;
-
-                for (var y = 0; y < matrix.Columns; y++)
-                {
-                    if (maxValues[x] < matrix[x, y])
-                    {
-                        maxValues[x] = matrix[x, y];
-                    }
-                }
-            });
-
-            return maxValues.Max();
-        }
-
-        private double GetSumValue(Matrix matrix)
-        {
-            double[] results = new double[matrix.Rows];
-
-            Parallel.For(0, matrix.Rows, x =>
-            {
-                results[x] = 0.0;
-
-                for (var y = 0; y < matrix.Columns; y++)
-                {
-                    results[x] += matrix[x, y];
-                }
-            });
-
-            return results.Sum();
+            return matrix.Loop(z => 1.0);
         }
     }
 
-    internal class LinearActivation : ActivationBase
+    internal class TanHActivation : IActivation
     {
-        public override Matrix Function(Matrix matrix)
+        public Matrix Function(Matrix matrix)
         {
-            return matrix;
+            return matrix.Loop(z => Math.Tanh(z));
         }
 
-        public override Matrix Gradient(Matrix matrix)
+        public Matrix Gradient(Matrix matrix)
         {
-            var newMatrix = Matrix.Create(matrix.Rows, matrix.Columns);
-            newMatrix.Initialize(() => 1.0);
-            return newMatrix;
+            return matrix.Loop(z => 1.0 - Math.Pow(z, 2));
         }
     }
 
-    internal class TanHActivation : ActivationBase
+    internal class ReLUActivation : IActivation
     {
-        public override Matrix Function(Matrix matrix)
+        public Matrix Function(Matrix matrix)
         {
-            var newMatrix = Matrix.Create(matrix.Rows, matrix.Columns);
-            LoopMatrix(matrix, newMatrix, z => Math.Tanh(z));
-            return newMatrix;
+            return matrix.Loop(z => Math.Max(0.0, z));
         }
 
-        public override Matrix Gradient(Matrix matrix)
+        public Matrix Gradient(Matrix matrix)
         {
-            var newMatrix = Matrix.Create(matrix.Rows, matrix.Columns);
-            LoopMatrix(matrix, newMatrix, z => 1.0 - Math.Pow(z, 2));
-            return newMatrix;
+            return matrix.Loop(z => z > 0.0 ? 1.0 : 0.0);
         }
     }
 
-    internal class ReLUActivation : ActivationBase
-    {
-        public override Matrix Function(Matrix matrix)
-        {
-            var newMatrix = Matrix.Create(matrix.Rows, matrix.Columns);
-            LoopMatrix(matrix, newMatrix, z => Math.Max(0.0, z));
-            return newMatrix;
-        }
-
-        public override Matrix Gradient(Matrix matrix)
-        {
-            var newMatrix = Matrix.Create(matrix.Rows, matrix.Columns);
-            LoopMatrix(matrix, newMatrix, z => z > 0.0 ? 1.0 : 0.0);
-            return newMatrix;
-        }
-    }
-
-    internal class LeakyReLUActivation : ActivationBase
+    internal class LeakyReLUActivation : IActivation
     {
         const double ALPHA = 0.3;
 
-        public override Matrix Function(Matrix matrix)
+        public Matrix Function(Matrix matrix)
         {
-            var newMatrix = Matrix.Create(matrix.Rows, matrix.Columns);
-            LoopMatrix(matrix, newMatrix, z => z >= 0 ? z : ALPHA * z);
-            return newMatrix;
+            return matrix.Loop(z => z >= 0 ? z : ALPHA * z);
         }
 
-        public override Matrix Gradient(Matrix matrix)
+        public Matrix Gradient(Matrix matrix)
         {
-            var newMatrix = Matrix.Create(matrix.Rows, matrix.Columns);
-            LoopMatrix(matrix, newMatrix, z => z > 0.0 ? 1.0 : ALPHA);
-            return newMatrix;
+            return matrix.Loop(z => z > 0.0 ? 1.0 : ALPHA);
         }
     }
 
-    internal class ELUActivation : ActivationBase
+    internal class ELUActivation : IActivation
     {
         const double ALPHA = 0.3;
 
-        public override Matrix Function(Matrix matrix)
+        public Matrix Function(Matrix matrix)
         {
-            var newMatrix = Matrix.Create(matrix.Rows, matrix.Columns);
-            LoopMatrix(matrix, newMatrix, z => z >= 0 ? z : ALPHA * (Math.Exp(z) - 1));
-            return newMatrix;
+            return matrix.Loop(z => z >= 0 ? z : ALPHA * (Math.Exp(z) - 1));
         }
 
-        public override Matrix Gradient(Matrix matrix)
+        public Matrix Gradient(Matrix matrix)
         {
-            var newMatrix = Matrix.Create(matrix.Rows, matrix.Columns);
-            LoopMatrix(matrix, newMatrix, z => z > 0.0 ? 1.0 : z + ALPHA);
-            return newMatrix;
+            return matrix.Loop(z => z > 0.0 ? 1.0 : z + ALPHA);
         }
     }
 
-    internal class GELUActivation : ActivationBase
+    internal class GELUActivation : IActivation
     {
-        public override Matrix Function(Matrix matrix)
+        public Matrix Function(Matrix matrix)
         {
-            var newMatrix = Matrix.Create(matrix.Rows, matrix.Columns);
-            LoopMatrix(matrix, newMatrix, z => Math.Exp(-z * z));
-            return newMatrix;
+            return matrix.Loop(z => Math.Exp(-z * z));
         }
 
-        public override Matrix Gradient(Matrix matrix)
+        public Matrix Gradient(Matrix matrix)
         {
-            var newMatrix = Matrix.Create(matrix.Rows, matrix.Columns);
-            LoopMatrix(matrix, newMatrix, x => -2.0 * x * Math.Exp(-x * x));
-            return newMatrix;
+            return matrix.Loop(z => -2.0 * z * Math.Exp(-z * z));
         }
     }
 }

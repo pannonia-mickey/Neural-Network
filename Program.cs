@@ -12,7 +12,7 @@ namespace NeuralNetwork
                  .AddLayer(ActivationType.RELU, 8)
                  .AddLayer(ActivationType.SOFTMAX, 2),
                 LossType.MULTICLASS_CROSS_ENTROPY, 
-                OptimizerType.SGD
+                OptimizerType.ADAM
             );
 
             Stopwatch watch = Stopwatch.StartNew();

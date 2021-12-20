@@ -62,7 +62,7 @@ namespace NeuralNetwork
     {
         public override void UpdateWeights(ref Matrix weights, ref Matrix bias, Matrix gradient, Matrix input)
         {
-            var dWeight = (_learningRate / input.Rows) * (gradient * input.Transpose());
+            var dWeight = (_learningRate / input.Rows) * Matrix.Dot(gradient, input.Transpose());
             var dBias = (_learningRate / input.Rows) * gradient;
 
             weights -= dWeight;
@@ -87,7 +87,7 @@ namespace NeuralNetwork
 
         public override void UpdateWeights(ref Matrix weights, ref Matrix bias, Matrix gradient, Matrix input)
         {
-            var dWeight = (_learningRate / input.Rows) * (gradient * input.Transpose());
+            var dWeight = (_learningRate / input.Rows) * Matrix.Dot(gradient, input.Transpose());
             var dBias = (_learningRate / input.Rows) * gradient;
 
             _prevdWeight = MOMENTUM * _prevdWeight + dWeight;
@@ -115,7 +115,7 @@ namespace NeuralNetwork
 
         public override void UpdateWeights(ref Matrix weights, ref Matrix bias, Matrix gradient, Matrix input)
         {
-            var dWeight = gradient * input.Transpose();
+            var dWeight = Matrix.Dot(gradient, input.Transpose());
             var dBias = gradient;
 
             var alpha = _learningRate / input.Rows;

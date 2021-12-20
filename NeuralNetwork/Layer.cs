@@ -90,6 +90,7 @@ namespace NeuralNetwork
             {
                 return _next.Forward(_outputCache);
             }
+
             return _outputCache;
         }
 
@@ -100,16 +101,13 @@ namespace NeuralNetwork
                 dError = _next.Backpropagate(dError);
             }
 
-            // Compute gradients for the layer
-            //
-            // Determine how much the total input has to change to move closer to the expected output
-            var dOutput = dError * _activation.Gradient(_outputCache);
-            var dInput = Matrix.Dot(_weights.Transpose(), dOutput);
+            Matrix delta = dError * _activation.Gradient(_outputCache);
+            Matrix dInputError = Matrix.Dot(_weights.Transpose(), delta);
 
             // Update parameters using gradient
-            _optimizer.UpdateWeights(ref _weights, ref _bias, dOutput, _inputCache);
+            _optimizer.UpdateWeights(ref _weights, ref _bias, delta, _inputCache);
 
-            return dInput;
+            return dInputError;
         }
     }
 }

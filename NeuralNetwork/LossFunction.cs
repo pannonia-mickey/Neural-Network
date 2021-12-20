@@ -48,7 +48,7 @@ namespace NeuralNetwork
         {
             double sumValue = 0.0;
 
-            for (var i = 0; i < output.Length; i++)
+            for (int i = 0; i < output.Length; i++)
             {
                 sumValue += lossFunction(output[i], target[i]);
             }
@@ -58,20 +58,19 @@ namespace NeuralNetwork
 
         protected Matrix GetLossGradient(Matrix output, Matrix target, Func<double, double, double> lossGradient)
         {
-            var m = Matrix.Create(output.Rows, output.Columns);
+            Matrix m = Matrix.Create(output.Rows, output.Columns);
 
-            Parallel.For(0, output.Rows, i =>
+            for (int i = 0; i < output.Rows; i++)
             {
-                for (var j = 0; j < output.Columns; j++)
+                for (int j = 0; j < output.Columns; j++)
                 {
                     m[i, j] = lossGradient(output[i, j], target[i, j]);
                 }
-            });
+            }
 
             return m;
         }
     }
-
 
     internal class MSE : LossFunctionBase
     {
