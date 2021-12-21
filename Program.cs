@@ -26,7 +26,7 @@ namespace NeuralNetwork
 
             for (int i = 0; i < 1000; i++)
             {
-                var cost = neuralNetwork.Train(batch);
+                var cost = neuralNetwork.Train(batch, 0.75);
                 Console.WriteLine(cost);
             }
 

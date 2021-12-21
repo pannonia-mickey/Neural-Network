@@ -19,9 +19,17 @@ namespace NeuralNetwork
         [NonSerialized]
         private Matrix _outputCache;
         [NonSerialized]
+        private Matrix _dWeights;
+        [NonSerialized]
+        private Matrix _dBias;
+        [NonSerialized]
         private Matrix _dropoutMask;
         [NonSerialized]
         private IOptimizer _optimizer;
+
+        // Bias initializer
+        Func<double> Zero = () => 0.0;
+        Func<double> Gaussian = () => RandomGen.NextGaussian();
 
         public Layer(int numberOfInputs, ActivationType activationType, int numberOfOutputs)
         {
@@ -30,6 +38,9 @@ namespace NeuralNetwork
             _activation = ActivationFactory.Get(activationType);
             _optimizer = OptimizerFactory.Get(OptimizerType.SGD, numberOfInputs, numberOfOutputs);
             _next = null;
+
+            _dWeights = Matrix.Create(numberOfOutputs, numberOfInputs).Initialize(Zero);
+            _dBias = Matrix.Create(numberOfOutputs, 1).Initialize(Zero);
 
             Initialize();
         }
@@ -79,10 +90,6 @@ namespace NeuralNetwork
             Func<double> HeEtAlNormal = () => RandomGen.NextGaussian(Math.Sqrt(2.0 / NumberOfInputs));
             // He et al. normal distribution
             Func<double> HeEtAlUniform = () => RandomGen.NextUniform(Math.Sqrt(6.0 / NumberOfInputs));
-
-            // Bias initializer
-            Func<double> Zero = () => 0.0;
-            Func<double> Gaussian = () => RandomGen.NextGaussian();
 
             _weights.Initialize(GrolotNormal);
             _bias.Initialize(Zero);
@@ -144,15 +151,26 @@ namespace NeuralNetwork
                 }
             }
 
-            Matrix dOutput = outputError * _activation.Gradient(_outputCache);
-            Matrix dWeight = Matrix.Dot(dOutput, _inputCache.Transpose());
-            Matrix dBias   = dOutput;
-            Matrix dInput  = Matrix.Dot(_weights.Transpose(), dOutput);
+            Matrix deltas = outputError * _activation.Gradient(_outputCache);
+            
+            _dWeights += Matrix.Dot(deltas, _inputCache.Transpose());
+            _dBias    += deltas;
 
+            return Matrix.Dot(_weights.Transpose(), deltas);
+        }
+
+        public void Optimize(int batchSize)
+        {
             // Update parameters using gradient
-            _optimizer.UpdateWeights(ref _weights, ref _bias, dWeight, dBias);
+            _optimizer.UpdateWeights(ref _weights, ref _bias, _dWeights / batchSize, _dBias / batchSize);
 
-            return dInput;
+            _dWeights.Initialize(Zero);
+            _dBias.Initialize(Zero);
+
+            if (_next != null)
+            {
+                _next.Optimize(batchSize);
+            }
         }
     }
 }

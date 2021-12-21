@@ -62,6 +62,8 @@ namespace NeuralNetwork
                 _layer.Backpropagate(dError);
             }
 
+            _layer.Optimize(batch.Count);
+
             return cost;
         }
     }
