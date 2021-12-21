@@ -19,6 +19,8 @@ namespace NeuralNetwork
         [NonSerialized]
         private Matrix _outputCache;
         [NonSerialized]
+        private Matrix _dropoutMask;
+        [NonSerialized]
         private IOptimizer _optimizer;
 
         public Layer(int numberOfInputs, ActivationType activationType, int numberOfOutputs)
@@ -80,9 +82,9 @@ namespace NeuralNetwork
 
             // Bias initializer
             Func<double> Zero = () => 0.0;
-            Func<double> Gaussian = () => RandomGen.NextGaussian(1.0);
+            Func<double> Gaussian = () => RandomGen.NextGaussian();
 
-            _weights.Initialize(GrolotUniform);
+            _weights.Initialize(GrolotNormal);
             _bias.Initialize(Zero);
         }
 
@@ -104,31 +106,48 @@ namespace NeuralNetwork
             }
         }
 
-        public Matrix Forward(Matrix inputs)
+        public Matrix Forward(Matrix inputs, double dropout = 0.0)
         {
             _inputCache = inputs;
             _outputCache = _activation.Function(Matrix.Dot(_weights, inputs) + _bias);
 
             if (_next != null)
             {
-                return _next.Forward(_outputCache);
+                // Dropout some nodes only if the layer is not the output layer
+
+                if (dropout > 0.0)
+                {
+                    _dropoutMask = Matrix.Create(NumberOfOutputs, 1);
+                    _dropoutMask.Initialize(() => RandomGen.NextDouble() > dropout ? 0.0 : (1.0 / dropout));
+                    _outputCache *= _dropoutMask;
+                }
+                else
+                {
+                    _dropoutMask = null;
+                }
+
+                return _next.Forward(_outputCache, dropout);
             }
 
             return _outputCache;
         }
 
-        public Matrix Backpropagate(Matrix OutputError)
+        public Matrix Backpropagate(Matrix outputError)
         {
             if (_next != null)
             {
-                OutputError = _next.Backpropagate(OutputError);
+                outputError = _next.Backpropagate(outputError);
+
+                if (_dropoutMask != null)
+                {
+                    outputError *= _dropoutMask;
+                }
             }
 
-            Matrix dOutput = OutputError * _activation.Gradient(_outputCache);
-            Matrix dInput = Matrix.Dot(_weights.Transpose(), dOutput);
-
+            Matrix dOutput = outputError * _activation.Gradient(_outputCache);
             Matrix dWeight = Matrix.Dot(dOutput, _inputCache.Transpose());
-            Matrix dBias = dOutput;
+            Matrix dBias   = dOutput;
+            Matrix dInput  = Matrix.Dot(_weights.Transpose(), dOutput);
 
             // Update parameters using gradient
             _optimizer.UpdateWeights(ref _weights, ref _bias, dWeight, dBias);

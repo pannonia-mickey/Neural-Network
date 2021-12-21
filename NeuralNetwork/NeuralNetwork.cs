@@ -43,7 +43,7 @@ namespace NeuralNetwork
             return outputs.ConvertToArray();
         }
 
-        public double Train(List<(double[] input, double[] target)> batch)
+        public double Train(List<(double[] input, double[] target)> batch, double dropout = 0.0)
         {
             double cost = 0.0;
 
@@ -51,8 +51,9 @@ namespace NeuralNetwork
 
             foreach (var data in batch)
             {
-                var output = Forward(data.input);
-                
+                var inputs = Matrix.ConvertToMatrix(data.input);
+                var output = _layer.Forward(inputs, dropout).ConvertToArray();
+
                 cost += _lossFunction.Function(output, data.target);
                 Debug.Assert(double.IsNaN(cost) == false, "Cost function has returned a NaN result.");
 

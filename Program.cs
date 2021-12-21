@@ -12,7 +12,7 @@ namespace NeuralNetwork
                 new Layer(2, ActivationType.RELU, 4)
                  .AddLayer(ActivationType.RELU, 8)
                  .AddLayer(ActivationType.SOFTMAX, 2),
-                LossType.MULTICLASS_CROSS_ENTROPY, 
+                LossType.MULTICLASS_CROSS_ENTROPY,
                 OptimizerType.ADAM
             );
 
