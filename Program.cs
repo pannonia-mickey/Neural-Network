@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 
 namespace NeuralNetwork
@@ -16,23 +17,22 @@ namespace NeuralNetwork
             );
 
             Stopwatch watch = Stopwatch.StartNew();
-            
+
+            var batch = new List<(double[] input, double[] target)>();
+            batch.Add((new double[] { 0, 0 }, new double[] { 0, 1 }));
+            batch.Add((new double[] { 1, 0 }, new double[] { 1, 0 }));
+            batch.Add((new double[] { 0, 1 }, new double[] { 1, 0 }));
+            batch.Add((new double[] { 1, 1 }, new double[] { 0, 1 }));
+
             for (int i = 0; i < 1000; i++)
             {
-                double[] inputs = { 0, 1 };
-                double[] outputs = { 0, 1 };
-
-                neuralNetwork.Train(inputs, outputs, 1);
-
-                inputs = new double[] { 1, 0 };
-                outputs = new double[] { 1, 0 };
-
-                neuralNetwork.Train(inputs, outputs, 1);
+                Console.WriteLine(neuralNetwork.Train(batch));
             }
 
             watch.Stop();
 
             var predict = neuralNetwork.Forward(new double[] { 0, 1 });
+            predict = neuralNetwork.Forward(new double[] { 1, 1 });
 
             Console.WriteLine(watch.ElapsedMilliseconds);
         }

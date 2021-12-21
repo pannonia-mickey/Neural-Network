@@ -266,6 +266,40 @@ namespace NeuralNetwork
             return Create(m);
         }
 
+        /* Division */
+
+        public static Matrix operator /(Matrix a, Matrix b)
+        {
+            Debug.Assert(a.Rows == b.Rows && a.Columns == b.Columns);
+
+            double[,] m = new double[a.Rows, b.Columns];
+
+            for (int i = 0; i < a.Rows; i++)
+            {
+                for (int j = 0; j < a.Columns; j++)
+                {
+                    m[i, j] = a[i, j] / b[i, j];
+                }
+            }
+
+            return Create(m);
+        }
+
+        public static Matrix operator /(Matrix a, double scalar)
+        {
+            double[,] m = new double[a.Rows, a.Columns];
+
+            for (int x = 0; x < a.Rows; x++)
+            {
+                for (int y = 0; y < a.Columns; y++)
+                {
+                    m[x, y] = a[x, y] / scalar;
+                }
+            }
+
+            return Create(m);
+        }
+
         /* Transpose */
 
         public Matrix Transpose()

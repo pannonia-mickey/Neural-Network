@@ -81,6 +81,15 @@ namespace NeuralNetwork
             }
         }
 
+        public void ResetOptimizer()
+        {
+            _optimizer.Init(NumberOfInputs, NumberOfOutputs);
+            if (_next != null)
+            {
+                _next.ResetOptimizer();
+            }
+        }
+
         public Matrix Forward(Matrix inputs)
         {
             _inputCache = inputs;
@@ -94,20 +103,23 @@ namespace NeuralNetwork
             return _outputCache;
         }
 
-        public Matrix Backpropagate(Matrix dError)
+        public Matrix Backpropagate(Matrix OutputError)
         {
             if (_next != null)
             {
-                dError = _next.Backpropagate(dError);
+                OutputError = _next.Backpropagate(OutputError);
             }
 
-            Matrix delta = dError * _activation.Gradient(_outputCache);
-            Matrix dInputError = Matrix.Dot(_weights.Transpose(), delta);
+            Matrix dOutput = OutputError * _activation.Gradient(_outputCache);
+            Matrix dInput = Matrix.Dot(_weights.Transpose(), dOutput);
+
+            Matrix dWeight = Matrix.Dot(dOutput, _inputCache.Transpose());
+            Matrix dBias = dOutput;
 
             // Update parameters using gradient
-            _optimizer.UpdateWeights(ref _weights, ref _bias, delta, _inputCache);
+            _optimizer.UpdateWeights(ref _weights, ref _bias, dWeight, dBias);
 
-            return dInputError;
+            return dInput;
         }
     }
 }

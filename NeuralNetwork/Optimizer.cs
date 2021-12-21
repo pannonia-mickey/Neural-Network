@@ -12,8 +12,10 @@ namespace NeuralNetwork
 
     public interface IOptimizer
     {
-        void Init(int inputs, int outputs, double learningRate);
-        void UpdateWeights(ref Matrix weights, ref Matrix bias, Matrix gradient, Matrix input);
+        const double DEFAULT_LEARNING_RATE = 0.075;
+
+        void Init(int inputs, int outputs, double learningRate = DEFAULT_LEARNING_RATE);
+        void UpdateWeights(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias);
     }
 
     public class OptimizerFactory
@@ -55,18 +57,15 @@ namespace NeuralNetwork
             _learningRate = learningRate;
         }
 
-        public abstract void UpdateWeights(ref Matrix weights, ref Matrix bias, Matrix gradient, Matrix input);
+        public abstract void UpdateWeights(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias);
     }
 
     internal class SGD : OptimizerBase
     {
-        public override void UpdateWeights(ref Matrix weights, ref Matrix bias, Matrix gradient, Matrix input)
+        public override void UpdateWeights(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
         {
-            var dWeight = (_learningRate / input.Rows) * Matrix.Dot(gradient, input.Transpose());
-            var dBias = (_learningRate / input.Rows) * gradient;
-
-            weights -= dWeight;
-            bias -= dBias;
+            weights -= _learningRate * dWeights;
+            bias -= _learningRate * dBias;
         }
     }
 
@@ -85,13 +84,10 @@ namespace NeuralNetwork
             _prevdBias = Matrix.Create(outputs, 1).Initialize(() => 0.0);
         }
 
-        public override void UpdateWeights(ref Matrix weights, ref Matrix bias, Matrix gradient, Matrix input)
+        public override void UpdateWeights(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
         {
-            var dWeight = (_learningRate / input.Rows) * Matrix.Dot(gradient, input.Transpose());
-            var dBias = (_learningRate / input.Rows) * gradient;
-
-            _prevdWeight = MOMENTUM * _prevdWeight + dWeight;
-            _prevdBias = MOMENTUM * _prevdBias + dBias;
+            _prevdWeight = MOMENTUM * _prevdWeight + _learningRate * dWeights;
+            _prevdBias = MOMENTUM * _prevdBias + _learningRate * dBias;
 
             weights -= _prevdWeight;
             bias -= _prevdBias;
@@ -113,20 +109,15 @@ namespace NeuralNetwork
             _mB = Matrix.Create(outputs, 1).Initialize(() => 0.0);
         }
 
-        public override void UpdateWeights(ref Matrix weights, ref Matrix bias, Matrix gradient, Matrix input)
+        public override void UpdateWeights(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
         {
-            var dWeight = Matrix.Dot(gradient, input.Transpose());
-            var dBias = gradient;
-
-            var alpha = _learningRate / input.Rows;
-
             for (var x = 0; x < weights.Rows; x++)
             {
                 for (var y = 0; y < weights.Columns; y++)
                 {
-                    _mW[x, y] += Math.Pow(dWeight[x, y], 2);
+                    _mW[x, y] += Math.Pow(dWeights[x, y], 2);
 
-                    var diff = alpha * dWeight[x, y] / (Math.Sqrt(_mW[x, y]) + EPSILON);
+                    var diff = _learningRate * dWeights[x, y] / (Math.Sqrt(_mW[x, y]) + EPSILON);
                     weights[x, y] -= diff;
                 }
             }
@@ -137,7 +128,7 @@ namespace NeuralNetwork
                 {
                     _mB[x, y] += Math.Pow(dBias[x, y], 2);
 
-                    var diff = alpha * dBias[x, y] / (Math.Sqrt(_mB[x, y]) + EPSILON);
+                    var diff = _learningRate * dBias[x, y] / (Math.Sqrt(_mB[x, y]) + EPSILON);
                     bias[x, y] -= diff;
                 }
             }
@@ -150,8 +141,8 @@ namespace NeuralNetwork
         const double BETA2 = 0.999; // The beta2 factor for the second moment vector
         const double EPSILON = 1e-8;
 
-        private double[] _beta1t;
-        private double[] _beta2t;
+        private double _beta1;
+        private double _beta2;
         private Matrix _mW;
         private Matrix _vW;
         private Matrix _mB;
@@ -166,47 +157,26 @@ namespace NeuralNetwork
             _mB = Matrix.Create(outputs, 1).Initialize(() => 0.0);
             _vB = Matrix.Create(outputs, 1).Initialize(() => 0.0);
 
-            _beta1t = new double[outputs];
-            _beta2t = new double[outputs];
-
-            for ( int i = 0; i < outputs; i++)
-            {
-                _beta1t[i] = BETA1;
-                _beta2t[i] = BETA2;
-            }
+            _beta1 = BETA1;
+            _beta2 = BETA2;
         }
 
-        public override void UpdateWeights(ref Matrix weights, ref Matrix bias, Matrix gradient, Matrix input)
+        public override void UpdateWeights(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
         {
-            for (int i = 0; i < gradient.Rows; i++)
-            {
-                // Alpha at timestep t
-                var alpha = (_learningRate * Math.Sqrt(1.0 - _beta2t[i])) / ((1.0 - _beta1t[i]) * input.Rows);
+            var alpha = (_learningRate * Math.Sqrt(1.0 - _beta2)) / (1.0 - _beta1);
 
-                _beta1t[i] *= BETA1;
-                _beta2t[i] *= BETA2;
+            _beta1 *= BETA1;
+            _beta2 *= BETA2;
 
-                double g = gradient[i, 0];
+            _mW = _beta1 * _mW + (1.0 - _beta1) * dWeights;
+            _vW = _beta2 * _vW + (1.0 - _beta2) * dWeights * dWeights;
 
-                double m = (1.0 - BETA1) * g;
-                double v = (1.0 - BETA2) * (g * g);
+            weights -= alpha * _mW / (_vW.Loop(x => Math.Sqrt(x)) + EPSILON);
 
-                _mW = BETA1 * _mW + m;
-                _vW = BETA2 * _vW + v;
+            _mB = _beta1 * _mB + (1.0 - _beta1) * dBias;
+            _vB = _beta2 * _vB + (1.0 - _beta2) * dBias * dBias;
 
-                for (var j = 0; j < weights.Columns; j++)
-                {
-                    weights[i, j] -= alpha * _mW[i, j] / (Math.Sqrt(_vW[i, j]) + EPSILON);
-                }
-
-                _mB = BETA1 * _mB + m;
-                _vB = BETA2 * _vB + v;
-
-                for (var j = 0; j < bias.Columns; j++)
-                {
-                    bias[i, j] -= alpha * _mB[i, j] / (Math.Sqrt(_vB[i, j]) + EPSILON);
-                }
-            }
+            bias -= alpha * _mB / (_vB.Loop(x => Math.Sqrt(x)) + EPSILON);
         }
     }
 }

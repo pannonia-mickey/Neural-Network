@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 
 namespace NeuralNetwork
@@ -42,19 +43,21 @@ namespace NeuralNetwork
             return outputs.ConvertToArray();
         }
 
-        public double Train(double[] inputs, double[] target, int epochs)
+        public double Train(List<(double[] input, double[] target)> batch)
         {
             double cost = 0.0;
 
-            for (var epoch = 0; epoch < epochs; epoch++)
+            _layer.ResetOptimizer();
+
+            foreach (var data in batch)
             {
-                var outputs = Forward(inputs);
+                var output = Forward(data.input);
                 
-                cost = _lossFunction.Function(outputs, target);
+                cost += _lossFunction.Function(output, data.target);
                 Debug.Assert(double.IsNaN(cost) == false, "Cost function has returned a NaN result.");
 
                 // The partial derivate of the error with respect to actual output
-                Matrix dError = _lossFunction.Gradient(Matrix.ConvertToMatrix(outputs), Matrix.ConvertToMatrix(target));
+                Matrix dError = _lossFunction.Gradient(Matrix.ConvertToMatrix(output), Matrix.ConvertToMatrix(data.target));
                 _layer.Backpropagate(dError);
             }
 
