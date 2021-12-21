@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Runtime.CompilerServices;
 using System.Threading;
 
 namespace NeuralNetwork
@@ -10,12 +11,20 @@ namespace NeuralNetwork
         // Random instance that provides the pseudo-random numbers
         private static readonly ThreadLocal<Random> RandomInstance = new ThreadLocal<Random>(() => new Random(Interlocked.Increment(ref _seed)));
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static double NextDouble()
         {
             return RandomInstance.Value.NextDouble();
         }
 
-        public static double NextGaussian(double deviation)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static double NextUniform(double scale = 1.0)
+        {
+            return RandomInstance.Value.NextDouble() * scale * (RandomInstance.Value.NextDouble() >= 0.5 ? 1.0 : -1.0);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static double NextGaussian(double deviation = 1.0)
         {
             double u1 = 1.0 - RandomInstance.Value.NextDouble();
             double u2 = 1.0 - RandomInstance.Value.NextDouble();

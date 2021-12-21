@@ -196,8 +196,8 @@ namespace NeuralNetwork
             double[,] m = new double[a.Rows, b.Columns];
 
             /* If two matrixes have the same size, operations are often by default applied element-wise.
-                * This is not matrix multiplication but is rather called the Hadamard product or simply 
-                * the element-wise product. */
+             * This is not matrix multiplication but is rather called the Hadamard product or simply 
+             * the element-wise product. */
 
             for (int i = 0; i < a.Rows; i++)
             {

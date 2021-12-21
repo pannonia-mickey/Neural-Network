@@ -67,9 +67,23 @@ namespace NeuralNetwork
 
         private void Initialize()
         {
-            //_weights.Initialize(() => RandomGen.NextGaussian(0.5));
-            _weights.Initialize(() => RandomGen.NextGaussian(NumberOfOutputs * Math.Sqrt(2.0 / NumberOfInputs)));
-            _bias.Initialize(() => 0.0);
+            // LeCun uniform distribution
+            Func<double> LeCunUniform = () => RandomGen.NextUniform(Math.Sqrt(3.0 / NumberOfInputs));
+            // Glorot & Bengio normal distribution
+            Func<double> GrolotNormal = () => RandomGen.NextGaussian(Math.Sqrt(2.0 / (NumberOfInputs + NumberOfOutputs)));
+            // Glorot & Bengio uniform distribution
+            Func<double> GrolotUniform = () => RandomGen.NextUniform(Math.Sqrt(6.0 / (NumberOfInputs + NumberOfOutputs)));
+            // He et al. normal distribution
+            Func<double> HeEtAlNormal = () => RandomGen.NextGaussian(Math.Sqrt(2.0 / NumberOfInputs));
+            // He et al. normal distribution
+            Func<double> HeEtAlUniform = () => RandomGen.NextUniform(Math.Sqrt(6.0 / NumberOfInputs));
+
+            // Bias initializer
+            Func<double> Zero = () => 0.0;
+            Func<double> Gaussian = () => RandomGen.NextGaussian(1.0);
+
+            _weights.Initialize(GrolotUniform);
+            _bias.Initialize(Zero);
         }
 
         public void SetOptimizer(OptimizerType optimizerType)
