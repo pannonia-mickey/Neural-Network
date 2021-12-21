@@ -14,6 +14,8 @@ namespace NeuralNetwork
     [Serializable]
     public class NeuralNetwork
     {
+        const double TOLERANCE = 1e-4;
+
         private Layer _layer;
         [NonSerialized]
         private ILossFunction _lossFunction;
@@ -43,26 +45,45 @@ namespace NeuralNetwork
             return outputs.ConvertToArray();
         }
 
-        public double Train(List<(double[] input, double[] target)> batch, double dropout = 0.0)
+        public double Train(List<(double[] input, double[] target)> batch, int epochs, double dropout = 0.0)
         {
             double cost = 0.0;
+            double? prevCost = null;
 
             _layer.ResetOptimizer();
 
-            foreach (var data in batch)
+            for (var epoch = 0; epoch < epochs; epoch++)
             {
-                var inputs = Matrix.ConvertToMatrix(data.input);
-                var output = _layer.Forward(inputs, dropout).ConvertToArray();
+                cost = 0.0;
 
-                cost += _lossFunction.Function(output, data.target);
-                Debug.Assert(double.IsNaN(cost) == false, "Cost function has returned a NaN result.");
+                foreach (var (input, target) in batch)
+                {
+                    var inputs = Matrix.ConvertToMatrix(input);
+                    var output = _layer.Forward(inputs, dropout).ConvertToArray();
 
-                // The partial derivate of the error with respect to actual output
-                Matrix dError = _lossFunction.Gradient(Matrix.ConvertToMatrix(output), Matrix.ConvertToMatrix(data.target));
-                _layer.Backpropagate(dError);
+                    cost += _lossFunction.Function(output, target);
+                    Debug.Assert(double.IsNaN(cost) == false, "Cost function has returned a NaN result.");
+
+                    // The partial derivate of the error with respect to actual output
+                    Matrix dError = _lossFunction.Gradient(Matrix.ConvertToMatrix(output), Matrix.ConvertToMatrix(target));
+                    _layer.Backpropagate(dError);
+                }
+
+                _layer.Optimize(batch.Count);
+
+                // Check whether the cost is converging
+                if (prevCost != null)
+                {
+                    if ((prevCost >  cost && (prevCost - cost) < TOLERANCE) ||
+                        (prevCost <= cost && (cost - prevCost) < TOLERANCE))
+                    {
+                        // Early stopping
+                        break;
+                    }
+                }
+
+                prevCost = cost;
             }
-
-            _layer.Optimize(batch.Count);
 
             return cost;
         }

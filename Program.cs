@@ -24,11 +24,8 @@ namespace NeuralNetwork
             batch.Add((new double[] { 0, 1 }, new double[] { 1, 0 }));
             batch.Add((new double[] { 1, 1 }, new double[] { 0, 1 }));
 
-            for (int i = 0; i < 1000; i++)
-            {
-                var cost = neuralNetwork.Train(batch, 0.75);
-                Console.WriteLine(cost);
-            }
+            var cost = neuralNetwork.Train(batch, 1000);
+            Console.WriteLine(cost);
 
             watch.Stop();
 
