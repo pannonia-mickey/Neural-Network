@@ -94,7 +94,7 @@ namespace NeuralNetwork
 
         public void ResetOptimizer()
         {
-            _optimizer.Init(NumberOfInputs, NumberOfOutputs, 0.75);
+            _optimizer.Reset();
             if (_next != null)
             {
                 _next.ResetOptimizer();
@@ -150,7 +150,7 @@ namespace NeuralNetwork
         public void Optimize(int batchSize)
         {
             // Update parameters using gradient
-            _optimizer.UpdateWeights(ref _weights, ref _bias, _dWeights / batchSize, _dBias / batchSize);
+            _optimizer.OneStep(ref _weights, ref _bias, _dWeights / batchSize, _dBias / batchSize);
 
             _dWeights.Initialize(Initializer.Zero);
             _dBias.Initialize(Initializer.Zero);

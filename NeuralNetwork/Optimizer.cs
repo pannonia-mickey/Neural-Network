@@ -13,7 +13,8 @@ namespace NeuralNetwork
     public interface IOptimizer
     {
         void Init(int inputs, int outputs, double learningRate);
-        void UpdateWeights(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias);
+        void Reset();
+        void OneStep(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias);
     }
 
     public class OptimizerFactory
@@ -41,6 +42,7 @@ namespace NeuralNetwork
             }
 
             optimizer.Init(inputs, outputs, learningRate);
+            optimizer.Reset();
 
             return optimizer;
         }
@@ -55,12 +57,18 @@ namespace NeuralNetwork
             _learningRate = learningRate;
         }
 
-        public abstract void UpdateWeights(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias);
+        public abstract void Reset();
+
+        public abstract void OneStep(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias);
     }
 
     internal class SGD : OptimizerBase
     {
-        public override void UpdateWeights(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
+        public override void Reset()
+        {            
+        }
+
+        public override void OneStep(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
         {
             weights -= _learningRate * dWeights;
             bias -= _learningRate * dBias;
@@ -76,13 +84,19 @@ namespace NeuralNetwork
 
         public override void Init(int inputs, int outputs, double learningRate)
         {
+            _prevdWeight = Matrix.Create(outputs, inputs);
+            _prevdBias = Matrix.Create(outputs, 1);
+
             base.Init(inputs, outputs, learningRate);
-            
-            _prevdWeight = Matrix.Create(outputs, inputs).Initialize(() => 0.0); 
-            _prevdBias = Matrix.Create(outputs, 1).Initialize(() => 0.0);
         }
 
-        public override void UpdateWeights(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
+        public override void Reset()
+        {
+            _prevdWeight.Initialize(Initializer.Zero);
+            _prevdBias.Initialize(Initializer.Zero);
+        }
+
+        public override void OneStep(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
         {
             _prevdWeight = MOMENTUM * _prevdWeight + _learningRate * dWeights;
             _prevdBias = MOMENTUM * _prevdBias + _learningRate * dBias;
@@ -101,13 +115,19 @@ namespace NeuralNetwork
 
         public override void Init(int inputs, int outputs, double learningRate)
         {
-            base.Init(inputs, outputs, learningRate);
+            _mW = Matrix.Create(outputs, inputs);
+            _mB = Matrix.Create(outputs, 1);
 
-            _mW = Matrix.Create(outputs, inputs).Initialize(() => 0.0);
-            _mB = Matrix.Create(outputs, 1).Initialize(() => 0.0);
+            base.Init(inputs, outputs, learningRate);
         }
 
-        public override void UpdateWeights(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
+        public override void Reset()
+        {
+            _mW.Initialize(Initializer.Zero);
+            _mB.Initialize(Initializer.Zero);
+        }
+
+        public override void OneStep(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
         {
             for (var x = 0; x < weights.Rows; x++)
             {
@@ -148,18 +168,26 @@ namespace NeuralNetwork
 
         public override void Init(int inputs, int outputs, double learningRate)
         {
-            base.Init(inputs, outputs, learningRate);
+            _mW = Matrix.Create(outputs, inputs);
+            _vW = Matrix.Create(outputs, inputs);
+            _mB = Matrix.Create(outputs, 1);
+            _vB = Matrix.Create(outputs, 1);
 
-            _mW = Matrix.Create(outputs, inputs).Initialize(() => 0.0);
-            _vW = Matrix.Create(outputs, inputs).Initialize(() => 0.0);
-            _mB = Matrix.Create(outputs, 1).Initialize(() => 0.0);
-            _vB = Matrix.Create(outputs, 1).Initialize(() => 0.0);
+            base.Init(inputs, outputs, learningRate);
+        }
+
+        public override void Reset()
+        {
+            _mW.Initialize(Initializer.Zero);
+            _vW.Initialize(Initializer.Zero);
+            _mB.Initialize(Initializer.Zero);
+            _vB.Initialize(Initializer.Zero);
 
             _beta1 = BETA1;
             _beta2 = BETA2;
         }
 
-        public override void UpdateWeights(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
+        public override void OneStep(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
         {
             var alpha = (_learningRate * Math.Sqrt(1.0 - _beta2)) / (1.0 - _beta1);
 
