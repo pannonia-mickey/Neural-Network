@@ -12,9 +12,7 @@ namespace NeuralNetwork
 
     public interface IOptimizer
     {
-        const double DEFAULT_LEARNING_RATE = 0.075;
-
-        void Init(int inputs, int outputs, double learningRate = DEFAULT_LEARNING_RATE);
+        void Init(int inputs, int outputs, double learningRate);
         void UpdateWeights(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias);
     }
 

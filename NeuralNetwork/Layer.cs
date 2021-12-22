@@ -66,6 +66,9 @@ namespace NeuralNetwork
             _activation = activation;
             _optimizer = optimizer;
             _next = next;
+
+            _dWeights = Matrix.Create(_weights.Rows, _weights.Columns).Initialize(Zero);
+            _dBias = Matrix.Create(_bias.Rows, _bias.Columns).Initialize(Zero);
         }
 
         public Layer Clone()
@@ -106,7 +109,7 @@ namespace NeuralNetwork
 
         public void ResetOptimizer()
         {
-            _optimizer.Init(NumberOfInputs, NumberOfOutputs);
+            _optimizer.Init(NumberOfInputs, NumberOfOutputs, 0.75);
             if (_next != null)
             {
                 _next.ResetOptimizer();
