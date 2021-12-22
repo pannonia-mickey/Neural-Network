@@ -27,10 +27,6 @@ namespace NeuralNetwork
         [NonSerialized]
         private IOptimizer _optimizer;
 
-        // Bias initializer
-        Func<double> Zero = () => 0.0;
-        Func<double> Gaussian = () => RandomGen.NextGaussian();
-
         public Layer(int numberOfInputs, ActivationType activationType, int numberOfOutputs)
         {
             _weights = Matrix.Create(numberOfOutputs, numberOfInputs);
@@ -39,8 +35,8 @@ namespace NeuralNetwork
             _optimizer = OptimizerFactory.Get(OptimizerType.SGD, numberOfInputs, numberOfOutputs);
             _next = null;
 
-            _dWeights = Matrix.Create(numberOfOutputs, numberOfInputs).Initialize(Zero);
-            _dBias = Matrix.Create(numberOfOutputs, 1).Initialize(Zero);
+            _dWeights = Matrix.Create(numberOfOutputs, numberOfInputs).Initialize(Initializer.Zero);
+            _dBias = Matrix.Create(numberOfOutputs, 1).Initialize(Initializer.Zero);
 
             Initialize();
         }
@@ -67,8 +63,8 @@ namespace NeuralNetwork
             _optimizer = optimizer;
             _next = next;
 
-            _dWeights = Matrix.Create(_weights.Rows, _weights.Columns).Initialize(Zero);
-            _dBias = Matrix.Create(_bias.Rows, _bias.Columns).Initialize(Zero);
+            _dWeights = Matrix.Create(_weights.Rows, _weights.Columns).Initialize(Initializer.Zero);
+            _dBias = Matrix.Create(_bias.Rows, _bias.Columns).Initialize(Initializer.Zero);
         }
 
         public Layer Clone()
@@ -83,19 +79,8 @@ namespace NeuralNetwork
 
         private void Initialize()
         {
-            // LeCun uniform distribution
-            Func<double> LeCunUniform = () => RandomGen.NextUniform(Math.Sqrt(3.0 / NumberOfInputs));
-            // Glorot & Bengio normal distribution
-            Func<double> GrolotNormal = () => RandomGen.NextGaussian(Math.Sqrt(2.0 / (NumberOfInputs + NumberOfOutputs)));
-            // Glorot & Bengio uniform distribution
-            Func<double> GrolotUniform = () => RandomGen.NextUniform(Math.Sqrt(6.0 / (NumberOfInputs + NumberOfOutputs)));
-            // He et al. normal distribution
-            Func<double> HeEtAlNormal = () => RandomGen.NextGaussian(Math.Sqrt(2.0 / NumberOfInputs));
-            // He et al. normal distribution
-            Func<double> HeEtAlUniform = () => RandomGen.NextUniform(Math.Sqrt(6.0 / NumberOfInputs));
-
-            _weights.Initialize(GrolotNormal);
-            _bias.Initialize(Zero);
+            _weights.Initialize(() => Initializer.GrolotNormal(NumberOfInputs, NumberOfOutputs));
+            _bias.Initialize(Initializer.Zero);
         }
 
         public void SetOptimizer(OptimizerType optimizerType)
@@ -167,8 +152,8 @@ namespace NeuralNetwork
             // Update parameters using gradient
             _optimizer.UpdateWeights(ref _weights, ref _bias, _dWeights / batchSize, _dBias / batchSize);
 
-            _dWeights.Initialize(Zero);
-            _dBias.Initialize(Zero);
+            _dWeights.Initialize(Initializer.Zero);
+            _dBias.Initialize(Initializer.Zero);
 
             if (_next != null)
             {
