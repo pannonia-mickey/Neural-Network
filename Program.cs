@@ -25,14 +25,51 @@ namespace NeuralNetwork
             batch.Add((new double[] { 1, 1 }, new double[] { 0, 1 }));
 
             var cost = neuralNetwork.Train(batch, 1000);
-            Console.WriteLine(cost);
+            Console.WriteLine("Cost: " + cost);
 
             watch.Stop();
 
-            var predict = neuralNetwork.Forward(new double[] { 0, 1 });
-            predict = neuralNetwork.Forward(new double[] { 1, 1 });
+            Console.WriteLine(string.Format("Training elapse time: {0} ms", watch.ElapsedMilliseconds));
 
-            Console.WriteLine(watch.ElapsedMilliseconds);
+            var predict = neuralNetwork.Forward(new double[] { 0, 1 });
+            Console.Write("[0, 1] -> [");
+            string separator = string.Empty;
+            foreach (double value in predict)
+            {
+                Console.Write(string.Format("{0}{1}", separator, value));
+                separator = ", ";
+            }
+            Console.WriteLine("]");
+
+            predict = neuralNetwork.Forward(new double[] { 1, 0 });
+            Console.Write("[1, 0] -> [");
+            separator = string.Empty;
+            foreach (double value in predict)
+            {
+                Console.Write(string.Format("{0}{1}", separator, value));
+                separator = ", ";
+            }
+            Console.WriteLine("]");
+
+            predict = neuralNetwork.Forward(new double[] { 0, 0 });
+            Console.Write("[0, 0] -> [");
+            separator = string.Empty;
+            foreach (double value in predict)
+            {
+                Console.Write(string.Format("{0}{1}", separator, value));
+                separator = ", ";
+            }
+            Console.WriteLine("]");
+
+            predict = neuralNetwork.Forward(new double[] { 1, 1 });
+            Console.Write("[1, 1] -> [");
+            separator = string.Empty;
+            foreach (double value in predict)
+            {
+                Console.Write(string.Format("{0}{1}", separator, value));
+                separator = ", ";
+            }
+            Console.WriteLine("]");
         }
     }
 }

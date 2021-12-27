@@ -14,7 +14,7 @@ namespace NeuralNetwork
     [Serializable]
     public class NeuralNetwork
     {
-        const double TOLERANCE = 1e-4;
+        const double TOLERANCE = 1e-8;
 
         private Layer _layer;
         [NonSerialized]
@@ -69,15 +69,18 @@ namespace NeuralNetwork
                     _layer.Backpropagate(dError);
                 }
 
+                cost /= batch.Count;
+
                 _layer.Optimize(batch.Count);
 
                 // Check whether the cost is converging
                 if (prevCost != null)
                 {
-                    if ((prevCost >  cost && (prevCost - cost) < TOLERANCE) ||
-                        (prevCost <= cost && (cost - prevCost) < TOLERANCE))
+                    if (((prevCost >  cost) && ((prevCost - cost) < TOLERANCE)) ||
+                        ((prevCost <= cost) && ((cost - prevCost) < TOLERANCE)))
                     {
                         // Early stopping
+                        Console.WriteLine("Early stop...");
                         break;
                     }
                 }

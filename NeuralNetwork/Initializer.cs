@@ -9,10 +9,10 @@ namespace NeuralNetwork
 
         // LeCun uniform distribution
         public static Func<int, double> LeCunUniform       = (fadIn) => RandomGen.NextUniform(Math.Sqrt(3.0 / fadIn));
-        // Glorot & Bengio normal distribution
+        // Glorot & Bengio (or Xavier) normal distribution
         public static Func<int, int, double> GrolotNormal  = (fadIn, fadOut) => RandomGen.NextGaussian(Math.Sqrt(2.0 / (fadIn + fadOut)));
-        // Glorot & Bengio uniform distribution
-        public static Func<int, int, double> GrolotUniform = (fadIn, fadOut) => RandomGen.NextUniform(Math.Sqrt(3.0 / (fadIn + fadOut)));
+        // Glorot & Bengio (or Xavier) uniform distribution
+        public static Func<int, int, double> GrolotUniform = (fadIn, fadOut) => RandomGen.NextUniform(Math.Sqrt(6.0 / (fadIn + fadOut)));
         // He et al. normal distribution
         public static Func<int, double> HeEtAlNormal       = (fadIn) => RandomGen.NextGaussian(Math.Sqrt(2.0 / fadIn));
         // He et al. normal distribution
