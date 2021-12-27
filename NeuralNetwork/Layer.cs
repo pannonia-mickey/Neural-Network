@@ -79,7 +79,14 @@ namespace NeuralNetwork
 
         private void Initialize()
         {
-            _weights.Initialize(() => Initializer.GrolotNormal(NumberOfInputs, NumberOfOutputs));
+            if (_activation is SigmoidActivation || _activation is SoftmaxActivation || _activation is TanHActivation)
+            {
+                _weights.Initialize(() => Initializer.GrolotNormal(NumberOfInputs, NumberOfOutputs));
+            }
+            else
+            {
+                _weights.Initialize(() => Initializer.HeEtAlNormal(NumberOfInputs));
+            }
             _bias.Initialize(Initializer.Zero);
         }
 
