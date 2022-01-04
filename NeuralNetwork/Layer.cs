@@ -85,7 +85,7 @@ namespace NeuralNetwork
             }
             else
             {
-                _weights.Initialize(() => Initializer.HeEtAlNormal(NumberOfInputs));
+                _weights.Initialize(() => Initializer.HeEtAlUniform(NumberOfInputs));
             }
             _bias.Initialize(Initializer.Zero);
         }
