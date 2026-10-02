@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 
 namespace NeuralNetwork
 {
@@ -11,31 +12,42 @@ namespace NeuralNetwork
     ///    Linear activation function can return negative value and Log(x) is undefined when x is negative.
     /// </summary>
     
-    [Serializable]
     public class NeuralNetwork
     {
         const double TOLERANCE = 1e-8;
 
-        private Layer _layer;
-        [NonSerialized]
-        private ILossFunction _lossFunction;
-        [NonSerialized]
-        private bool _fusedOutputGradient;
+        private readonly Layer _layer;
+        private readonly LossType _lossType;
+        private readonly ILossFunction _lossFunction;
+        private readonly OptimizerType _optimizerType;
+        private readonly double _learningRate;
+        private readonly bool _fusedOutputGradient;
 
         // learningRate: null means the default learning rate of the optimizer
         // (see OptimizerFactory.GetDefaultLearningRate)
         public NeuralNetwork(Layer layer, LossType lossType, OptimizerType optimizerType, double? learningRate = null)
+            : this(layer, lossType, optimizerType, learningRate ?? OptimizerFactory.GetDefaultLearningRate(optimizerType), true)
         {
-            _layer = layer;
-            _layer.SetOptimizer(optimizerType, learningRate);
-            _lossFunction = LossFunctionFactory.Get(lossType);
-            _fusedOutputGradient = HasFusedOutputGradient(_layer, _lossFunction);
         }
 
-        private NeuralNetwork(Layer layer, ILossFunction lossFunction)
+        // The layers must already have their optimizers (used by Clone and the deserialization)
+        internal static NeuralNetwork WithLayerOptimizers(Layer layer, LossType lossType, OptimizerType optimizerType, double learningRate)
         {
+            return new NeuralNetwork(layer, lossType, optimizerType, learningRate, false);
+        }
+
+        private NeuralNetwork(Layer layer, LossType lossType, OptimizerType optimizerType, double learningRate, bool setOptimizer)
+        {
+            if (setOptimizer)
+            {
+                layer.SetOptimizer(optimizerType, learningRate);
+            }
+
             _layer = layer;
-            _lossFunction = lossFunction;
+            _lossType = lossType;
+            _lossFunction = LossFunctionFactory.Get(lossType);
+            _optimizerType = optimizerType;
+            _learningRate = learningRate;
             _fusedOutputGradient = HasFusedOutputGradient(_layer, _lossFunction);
         }
 
@@ -49,12 +61,39 @@ namespace NeuralNetwork
                    (outputActivation is SigmoidActivation && lossFunction is BinaryCrossEntropy);
         }
 
-        // For tests
+        // For the serialization and tests
         internal Layer FirstLayer { get { return _layer; } }
+        internal LossType LossType { get { return _lossType; } }
+        internal OptimizerType OptimizerType { get { return _optimizerType; } }
+        internal double LearningRate { get { return _learningRate; } }
 
         public NeuralNetwork Clone()
         {
-            return new NeuralNetwork(_layer.Clone(), _lossFunction);
+            return WithLayerOptimizers(_layer.Clone(), _lossType, _optimizerType, _learningRate);
+        }
+
+        // Saves the architecture, the weights, the loss function and the optimizer settings
+        // as JSON. The optimizer state (e.g. Adam moments) is not saved, a loaded network
+        // continues training with a reset optimizer.
+        public string ToJson()
+        {
+            return NetworkSerializer.ToJson(this);
+        }
+
+        // Throws InvalidDataException if the JSON is malformed or describes an invalid network
+        public static NeuralNetwork FromJson(string json)
+        {
+            return NetworkSerializer.FromJson(json);
+        }
+
+        public void Save(string path)
+        {
+            File.WriteAllText(path, ToJson());
+        }
+
+        public static NeuralNetwork Load(string path)
+        {
+            return FromJson(File.ReadAllText(path));
         }
 
         public double[] Forward(double[] inputArray)

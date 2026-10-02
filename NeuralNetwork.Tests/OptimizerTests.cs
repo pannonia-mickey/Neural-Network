@@ -106,6 +106,20 @@ namespace NeuralNetwork.Tests
             Assert.Equal(0.02, ((OptimizerBase)network.FirstLayer.Clone().Optimizer).LearningRate);
         }
 
+        // Regression: a literal learning rate must select the public constructor, which sets the optimizer
+        [Fact]
+        public void ConstructorSetsTheOptimizerOnEveryLayer()
+        {
+            var network = new NN(new Layer(2, ActivationType.TANH, 3).AddLayer(ActivationType.SIGMOID, 1),
+                                 LossType.BINARY_CROSS_ENTROPY, OptimizerType.ADAM, 0.02);
+
+            for (var layer = network.FirstLayer; layer != null; layer = layer.Next)
+            {
+                Assert.IsType<Adam>(layer.Optimizer);
+                Assert.Equal(0.02, ((OptimizerBase)layer.Optimizer).LearningRate);
+            }
+        }
+
         [Theory]
         [InlineData(0.0)]
         [InlineData(-0.1)]

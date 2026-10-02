@@ -1,0 +1,163 @@
+using System.Text.Json.Nodes;
+using NN = NeuralNetwork.NeuralNetwork;
+
+namespace NeuralNetwork.Tests
+{
+    public class SerializationTests
+    {
+        static NN TrainedXorNetwork()
+        {
+            RandomGen.SetSeed(1);
+            var network = TestHelpers.CreateXorNetwork(OptimizerType.ADAM, 0.02);
+            network.Train(TestHelpers.XorOneHot, 200);
+            return network;
+        }
+
+        [Fact]
+        public void RoundTripKeepsOutputsAndSettings()
+        {
+            var original = TrainedXorNetwork();
+
+            var json = original.ToJson();
+            var loaded = NN.FromJson(json);
+
+            Assert.True(TestHelpers.SameOutputs(TestHelpers.Outputs(original, TestHelpers.XorOneHot),
+                                                TestHelpers.Outputs(loaded, TestHelpers.XorOneHot)));
+            Assert.Equal(LossType.MULTICLASS_CROSS_ENTROPY, loaded.LossType);
+            Assert.Equal(OptimizerType.ADAM, loaded.OptimizerType);
+            Assert.Equal(0.02, loaded.LearningRate);
+            Assert.Equal(0.02, ((OptimizerBase)loaded.FirstLayer.Optimizer).LearningRate);
+            Assert.Equal(json, loaded.ToJson());
+        }
+
+        [Fact]
+        public void RoundTripKeepsEveryActivationType()
+        {
+            RandomGen.SetSeed(2);
+            var layer = new Layer(3, ActivationType.LINEAR, 4);
+            foreach (var activation in Enum.GetValues<ActivationType>().Skip(1))
+            {
+                layer.AddLayer(activation, 4);
+            }
+            var original = new NN(layer, LossType.MSE, OptimizerType.SGD);
+
+            var loaded = NN.FromJson(original.ToJson());
+
+            var types = new List<ActivationType>();
+            for (var l = loaded.FirstLayer; l != null; l = l.Next)
+            {
+                types.Add(l.ActivationType);
+            }
+            Assert.Equal(Enum.GetValues<ActivationType>(), types);
+            var input = new[] { 0.3, -1.2, 2.5 };
+            Assert.Equal(original.Forward(input), loaded.Forward(input));
+        }
+
+        // The optimizer state is not saved: a loaded network continues like the original
+        // network after ResetOptimizer
+        [Fact]
+        public void LoadedNetworkContinuesTrainingWithResetOptimizer()
+        {
+            var original = TrainedXorNetwork();
+            var loaded = NN.FromJson(original.ToJson());
+
+            original.ResetOptimizer();
+            original.Train(TestHelpers.XorOneHot, 50);
+            loaded.Train(TestHelpers.XorOneHot, 50);
+
+            Assert.True(TestHelpers.SameOutputs(TestHelpers.Outputs(original, TestHelpers.XorOneHot),
+                                                TestHelpers.Outputs(loaded, TestHelpers.XorOneHot)));
+        }
+
+        [Fact]
+        public void SaveAndLoadFile()
+        {
+            var original = TrainedXorNetwork();
+            var path = Path.Combine(Path.GetTempPath(), $"nn-test-{Guid.NewGuid()}.json");
+            try
+            {
+                original.Save(path);
+                var loaded = NN.Load(path);
+
+                Assert.True(TestHelpers.SameOutputs(TestHelpers.Outputs(original, TestHelpers.XorOneHot),
+                                                    TestHelpers.Outputs(loaded, TestHelpers.XorOneHot)));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Fact]
+        public void JsonIsReadable()
+        {
+            var json = TrainedXorNetwork().ToJson();
+
+            Assert.Contains("\"FormatVersion\": 1", json);
+            Assert.Contains("\"MULTICLASS_CROSS_ENTROPY\"", json);
+            Assert.Contains("\"ADAM\"", json);
+            Assert.Contains("\"LEAKY_RELU\"", json);
+            Assert.Contains("\"SOFTMAX\"", json);
+        }
+
+        [Fact]
+        public void NonFiniteWeightsRoundTrip()
+        {
+            var original = TestHelpers.CreateXorNetwork();
+            original.FirstLayer.Weights[0, 0] = double.NaN;
+            original.FirstLayer.Weights[0, 1] = double.PositiveInfinity;
+
+            var loaded = NN.FromJson(original.ToJson());
+
+            Assert.True(double.IsNaN(loaded.FirstLayer.Weights[0, 0]));
+            Assert.Equal(double.PositiveInfinity, loaded.FirstLayer.Weights[0, 1]);
+        }
+
+        [Fact]
+        public void NullJsonThrows()
+        {
+            Assert.Throws<ArgumentNullException>(() => NN.FromJson(null));
+        }
+
+        public static IEnumerable<object[]> InvalidModels()
+        {
+            static object[] Case(string name, Action<JsonObject> change) => new object[] { name, change };
+
+            yield return Case("unsupported version", m => m["FormatVersion"] = 2);
+            yield return Case("missing loss", m => m.Remove("Loss"));
+            yield return Case("unknown loss", m => m["Loss"] = "HINGE");
+            yield return Case("numeric enum", m => m["Optimizer"] = 3);
+            yield return Case("invalid learning rate", m => m["LearningRate"] = -0.1);
+            yield return Case("no layers", m => m["Layers"] = new JsonArray());
+            yield return Case("null layers", m => m["Layers"] = null);
+            yield return Case("unknown activation", m => m["Layers"][0]["Activation"] = "SWISH");
+            yield return Case("missing bias", m => m["Layers"][0].AsObject().Remove("Bias"));
+            yield return Case("wrong bias length", m => m["Layers"][0]["Bias"].AsArray().RemoveAt(0));
+            yield return Case("empty weights", m => m["Layers"][0]["Weights"] = new JsonArray());
+            yield return Case("non-rectangular weights", m => m["Layers"][0]["Weights"][1].AsArray().RemoveAt(0));
+            yield return Case("layer size mismatch", m => m["Layers"].AsArray().RemoveAt(1));
+        }
+
+        [Theory]
+        [MemberData(nameof(InvalidModels))]
+        public void InvalidModelThrows(string name, Action<JsonObject> change)
+        {
+            var model = JsonNode.Parse(TestHelpers.CreateXorNetwork().ToJson()).AsObject();
+            change(model);
+
+            var exception = Assert.Throws<InvalidDataException>(() => NN.FromJson(model.ToJsonString()));
+            Assert.False(string.IsNullOrEmpty(exception.Message), name);
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData("not json")]
+        [InlineData("null")]
+        [InlineData("[]")]
+        [InlineData("{\"FormatVersion\": 1")]
+        public void MalformedJsonThrows(string json)
+        {
+            Assert.Throws<InvalidDataException>(() => NN.FromJson(json));
+        }
+    }
+}

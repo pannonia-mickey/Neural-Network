@@ -3,7 +3,6 @@ using System.Threading.Tasks;
 
 namespace NeuralNetwork
 {
-    [Serializable]
     public class Matrix
     {
         public int Rows { private set; get; }

@@ -2,7 +2,6 @@
 
 namespace NeuralNetwork
 {
-    [Serializable]
     public class Layer
     {
         public int NumberOfInputs { get { return _weights.Columns; } }
@@ -12,21 +11,14 @@ namespace NeuralNetwork
         private Matrix _bias;
         private Layer _next;
 
-        [NonSerialized]
-        private IActivation _activation;
-        [NonSerialized]
+        private readonly ActivationType _activationType;
+        private readonly IActivation _activation;
         private Matrix _inputCache;
-        [NonSerialized]
         private Matrix _preActivationCache;
-        [NonSerialized]
         private Matrix _outputCache;
-        [NonSerialized]
         private Matrix _dWeights;
-        [NonSerialized]
         private Matrix _dBias;
-        [NonSerialized]
         private Matrix _dropoutMask;
-        [NonSerialized]
         private IOptimizer _optimizer;
 
         public Layer(int numberOfInputs, ActivationType activationType, int numberOfOutputs)
@@ -42,6 +34,7 @@ namespace NeuralNetwork
 
             _weights = Matrix.Create(numberOfOutputs, numberOfInputs);
             _bias = Matrix.Create(numberOfOutputs, 1);
+            _activationType = activationType;
             _activation = ActivationFactory.Get(activationType);
             _optimizer = OptimizerFactory.Get(OptimizerType.SGD, numberOfInputs, numberOfOutputs);
             _next = null;
@@ -66,11 +59,13 @@ namespace NeuralNetwork
             return this;
         }
 
-        protected Layer(Matrix weights, Matrix bias, IActivation activation, IOptimizer optimizer, Layer next)
+        // Used by Clone and the deserialization
+        protected internal Layer(Matrix weights, Matrix bias, ActivationType activationType, IOptimizer optimizer, Layer next)
         {
             _weights = weights;
             _bias = bias;
-            _activation = activation;
+            _activationType = activationType;
+            _activation = ActivationFactory.Get(activationType);
             _optimizer = optimizer;
             _next = next;
 
@@ -85,8 +80,7 @@ namespace NeuralNetwork
             {
                 next = _next.Clone();
             }
-            // The activation is stateless and can be shared, the optimizer state cannot
-            return new Layer(_weights.Clone(), _bias.Clone(), _activation, _optimizer.Clone(), next);
+            return new Layer(_weights.Clone(), _bias.Clone(), _activationType, _optimizer.Clone(), next);
         }
 
         private void Initialize()
@@ -161,6 +155,12 @@ namespace NeuralNetwork
         {
             get { return _next != null ? _next.OutputActivation : _activation; }
         }
+
+        // For the serialization
+        internal ActivationType ActivationType { get { return _activationType; } }
+        internal Matrix Weights { get { return _weights; } }
+        internal Matrix Bias { get { return _bias; } }
+        internal Layer Next { get { return _next; } }
 
         // For tests
         internal Matrix DropoutMask { get { return _dropoutMask; } }
