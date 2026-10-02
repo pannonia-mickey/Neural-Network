@@ -191,10 +191,12 @@ namespace NeuralNetwork
                 ? outputError
                 : _activation.Backward(_preActivationCache, _outputCache, outputError);
             
-            _dWeights += Matrix.Dot(deltas, _inputCache.Transpose());
-            _dBias    += deltas;
+            // Accumulate the gradients in place: dW += deltas * inputsT, dB += deltas
+            _dWeights.AddDotTransposeB(deltas, _inputCache);
+            _dBias.AddInPlace(deltas);
 
-            return Matrix.Dot(_weights.Transpose(), deltas);
+            // WT * deltas without allocating the transpose
+            return Matrix.DotTransposeA(_weights, deltas);
         }
 
         public void Optimize(int batchSize)
@@ -202,8 +204,8 @@ namespace NeuralNetwork
             // Update parameters using gradient
             _optimizer.OneStep(ref _weights, ref _bias, _dWeights / batchSize, _dBias / batchSize);
 
-            _dWeights.Initialize(Initializer.Zero);
-            _dBias.Initialize(Initializer.Zero);
+            _dWeights.Clear();
+            _dBias.Clear();
 
             if (_next != null)
             {

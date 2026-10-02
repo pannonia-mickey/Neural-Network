@@ -95,8 +95,17 @@ namespace NeuralNetwork
 
         public override void OneStep(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
         {
-            weights -= _learningRate * dWeights;
-            bias -= _learningRate * dBias;
+            Update(weights.Data, dWeights.Data);
+            Update(bias.Data, dBias.Data);
+        }
+
+        // In place, same arithmetic as w -= learningRate * g
+        private void Update(double[] w, double[] g)
+        {
+            for (int i = 0; i < w.Length; i++)
+            {
+                w[i] -= g[i] * _learningRate;
+            }
         }
     }
 
@@ -131,11 +140,18 @@ namespace NeuralNetwork
 
         public override void OneStep(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
         {
-            _prevdWeight = MOMENTUM * _prevdWeight + _learningRate * dWeights;
-            _prevdBias = MOMENTUM * _prevdBias + _learningRate * dBias;
+            Update(weights.Data, _prevdWeight.Data, dWeights.Data);
+            Update(bias.Data, _prevdBias.Data, dBias.Data);
+        }
 
-            weights -= _prevdWeight;
-            bias -= _prevdBias;
+        // In place, same arithmetic as v = MOMENTUM * v + learningRate * g; w -= v
+        private void Update(double[] w, double[] v, double[] g)
+        {
+            for (int i = 0; i < w.Length; i++)
+            {
+                v[i] = v[i] * MOMENTUM + g[i] * _learningRate;
+                w[i] -= v[i];
+            }
         }
     }
 
@@ -246,16 +262,21 @@ namespace NeuralNetwork
             // Bias correction folded into the step size (Kingma & Ba, 2014, Section 2)
             var alpha = (_learningRate * Math.Sqrt(1.0 - _beta2Power)) / (1.0 - _beta1Power);
 
-            // The moment estimates decay with the constant beta factors
-            _mW = BETA1 * _mW + (1.0 - BETA1) * dWeights;
-            _vW = BETA2 * _vW + (1.0 - BETA2) * dWeights * dWeights;
+            Update(weights.Data, _mW.Data, _vW.Data, dWeights.Data, alpha);
+            Update(bias.Data, _mB.Data, _vB.Data, dBias.Data, alpha);
+        }
 
-            weights -= alpha * _mW / (_vW.Loop(x => Math.Sqrt(x)) + EPSILON);
-
-            _mB = BETA1 * _mB + (1.0 - BETA1) * dBias;
-            _vB = BETA2 * _vB + (1.0 - BETA2) * dBias * dBias;
-
-            bias -= alpha * _mB / (_vB.Loop(x => Math.Sqrt(x)) + EPSILON);
+        // In place. The moment estimates decay with the constant beta factors:
+        // m = BETA1 * m + (1 - BETA1) * g; v = BETA2 * v + (1 - BETA2) * g * g;
+        // w -= alpha * m / (sqrt(v) + EPSILON)
+        private static void Update(double[] w, double[] m, double[] v, double[] g, double alpha)
+        {
+            for (int i = 0; i < w.Length; i++)
+            {
+                m[i] = m[i] * BETA1 + g[i] * (1.0 - BETA1);
+                v[i] = v[i] * BETA2 + g[i] * (1.0 - BETA2) * g[i];
+                w[i] -= m[i] * alpha / (Math.Sqrt(v[i]) + EPSILON);
+            }
         }
     }
 }

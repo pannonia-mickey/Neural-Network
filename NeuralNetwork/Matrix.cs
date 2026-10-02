@@ -5,29 +5,26 @@ namespace NeuralNetwork
 {
     public class Matrix
     {
+        // Below this number of multiply-adds the overhead of Parallel.For outweighs its benefit
+        const int PARALLEL_THRESHOLD = 1 << 16;
+
         public int Rows { private set; get; }
         public int Columns { private set; get; }
 
         public double this[int x, int y]
         {
-            get { return _matrix[x, y]; }
-            set { _matrix[x, y] = value; }
+            get { return _matrix[x * Columns + y]; }
+            set { _matrix[x * Columns + y] = value; }
         }
 
-        private readonly double[,] _matrix;
+        // Row-major storage
+        private readonly double[] _matrix;
 
         private Matrix(int rows, int cols)
         {
             Rows = rows;
             Columns = cols;
-            _matrix = new double[rows, cols];
-        }
-
-        private Matrix(double[,] array)
-        {
-            Rows = array.GetLength(0);
-            Columns = array.GetLength(1);
-            _matrix = array;
+            _matrix = new double[rows * cols];
         }
 
         public static Matrix Create(int rows, int cols)
@@ -37,43 +34,41 @@ namespace NeuralNetwork
 
         public static Matrix Create(double[,] array)
         {
-            return new Matrix(array);
+            var m = new Matrix(array.GetLength(0), array.GetLength(1));
+
+            for (int x = 0; x < m.Rows; x++)
+            {
+                for (int y = 0; y < m.Columns; y++)
+                {
+                    m._matrix[x * m.Columns + y] = array[x, y];
+                }
+            }
+
+            return m;
         }
 
         public Matrix Clone()
         {
-            double[,] m = new double[Rows, Columns];
-
-            for (int x = 0; x < Rows; x++)
-            {
-                for (int y = 0; y < Columns; y++)
-                {
-                    m[x, y] = _matrix[x, y];
-                }
-            }
-
-            return Create(m);
+            var m = new Matrix(Rows, Columns);
+            Array.Copy(_matrix, m._matrix, _matrix.Length);
+            return m;
         }
 
         public static Matrix ConvertToMatrix(double[] input)
         {
-            double[,] m = new double[input.Length, 1];
-
-            for (int x = 0; x < input.Length; x++)
-            {
-                m[x, 0] = input[x];
-            }
-
-            return Create(m);
+            var m = new Matrix(input.Length, 1);
+            Array.Copy(input, m._matrix, input.Length);
+            return m;
         }
 
+        // Returns the first column
         public double[] ConvertToArray()
         {
             double[] output = new double[Rows];
 
             for (int x = 0; x < output.Length; x++)
             {
-                output[x] = _matrix[x, 0];
+                output[x] = _matrix[x * Columns];
             }
 
             return output;
@@ -81,12 +76,9 @@ namespace NeuralNetwork
 
         public Matrix Initialize(Func<double> elementInitializer)
         {
-            for (int x = 0; x < Rows; x++)
+            for (int i = 0; i < _matrix.Length; i++)
             {
-                for (int y = 0; y < Columns; y++)
-                {
-                    _matrix[x, y] = elementInitializer();
-                }
+                _matrix[i] = elementInitializer();
             }
             return this;
         }
@@ -105,47 +97,38 @@ namespace NeuralNetwork
         {
             CheckSameSize(a, b);
 
-            double[,] m = new double[a.Rows, a.Columns];
+            var m = new Matrix(a.Rows, a.Columns);
 
-            for (int x = 0; x < a.Rows; x++)
+            for (int i = 0; i < m._matrix.Length; i++)
             {
-                for (int y = 0; y < a.Columns; y++)
-                {
-                    m[x, y] = a[x, y] + b[x, y];
-                }
+                m._matrix[i] = a._matrix[i] + b._matrix[i];
             }
 
-            return Create(m);
+            return m;
         }
 
         public static Matrix operator +(Matrix a, double b)
         {
-            double[,] m = new double[a.Rows, a.Columns];
+            var m = new Matrix(a.Rows, a.Columns);
 
-            for (int x = 0; x < a.Rows; x++)
+            for (int i = 0; i < m._matrix.Length; i++)
             {
-                for (int y = 0; y < a.Columns; y++)
-                {
-                    m[x, y] = a[x, y] + b;
-                }
+                m._matrix[i] = a._matrix[i] + b;
             }
 
-            return Create(m);
+            return m;
         }
 
         public static Matrix operator +(double a, Matrix b)
         {
-            double[,] m = new double[b.Rows, b.Columns];
+            var m = new Matrix(b.Rows, b.Columns);
 
-            for (int x = 0; x < b.Rows; x++)
+            for (int i = 0; i < m._matrix.Length; i++)
             {
-                for (int y = 0; y < b.Columns; y++)
-                {
-                    m[x, y] = a + b[x, y];
-                }
+                m._matrix[i] = a + b._matrix[i];
             }
 
-            return Create(m);
+            return m;
         }
 
         /* Substraction */
@@ -154,47 +137,38 @@ namespace NeuralNetwork
         {
             CheckSameSize(a, b);
 
-            double[,] m = new double[a.Rows, a.Columns];
+            var m = new Matrix(a.Rows, a.Columns);
 
-            for (int x = 0; x < a.Rows; x++)
+            for (int i = 0; i < m._matrix.Length; i++)
             {
-                for (int y = 0; y < a.Columns; y++)
-                {
-                    m[x, y] = a[x, y] - b[x, y];
-                }
+                m._matrix[i] = a._matrix[i] - b._matrix[i];
             }
 
-            return Create(m);
+            return m;
         }
 
         public static Matrix operator -(double a, Matrix b)
         {
-            double[,] m = new double[b.Rows, b.Columns];
+            var m = new Matrix(b.Rows, b.Columns);
 
-            for (int x = 0; x < b.Rows; x++)
+            for (int i = 0; i < m._matrix.Length; i++)
             {
-                for (int y = 0; y < b.Columns; y++)
-                {
-                    m[x, y] = a - b[x, y];
-                }
+                m._matrix[i] = a - b._matrix[i];
             }
 
-            return Create(m);
+            return m;
         }
 
         public static Matrix operator -(Matrix a, double b)
         {
-            double[,] m = new double[a.Rows, a.Columns];
+            var m = new Matrix(a.Rows, a.Columns);
 
-            for (int x = 0; x < a.Rows; x++)
+            for (int i = 0; i < m._matrix.Length; i++)
             {
-                for (int y = 0; y < a.Columns; y++)
-                {
-                    m[x, y] = a[x, y] - b;
-                }
+                m._matrix[i] = a._matrix[i] - b;
             }
 
-            return Create(m);
+            return m;
         }
 
         /* Multiplication */
@@ -202,81 +176,180 @@ namespace NeuralNetwork
         public static Matrix operator *(Matrix a, Matrix b)
         {
             CheckSameSize(a, b);
-                
-            double[,] m = new double[a.Rows, b.Columns];
 
             /* If two matrixes have the same size, operations are often by default applied element-wise.
-             * This is not matrix multiplication but is rather called the Hadamard product or simply 
+             * This is not matrix multiplication but is rather called the Hadamard product or simply
              * the element-wise product. */
 
-            for (int i = 0; i < a.Rows; i++)
+            var m = new Matrix(a.Rows, a.Columns);
+
+            for (int i = 0; i < m._matrix.Length; i++)
             {
-                for (int j = 0; j < a.Columns; j++)
-                {
-                    m[i, j] = a[i, j] * b[i, j];
-                }
+                m._matrix[i] = a._matrix[i] * b._matrix[i];
             }
 
-            return Create(m);
+            return m;
         }
 
         public static Matrix Dot(Matrix a, Matrix b)
         {
-            double[,] m = new double[a.Rows, b.Columns];
-
             if (a.Columns != b.Rows)
             {
                 throw new ArgumentException($"Matrix sizes do not match for the dot product: {a.Rows}x{a.Columns} and {b.Rows}x{b.Columns}.");
             }
 
+            var m = new Matrix(a.Rows, b.Columns);
             int length = a.Columns;
+            int columns = b.Columns;
+            var left = a._matrix;
+            var right = b._matrix;
+            var result = m._matrix;
 
-            Parallel.For(0, a.Rows, i =>
+            void Row(int i)
             {
-                for (int j = 0; j < b.Columns; j++)
+                int rowStart = i * length;
+                for (int j = 0; j < columns; j++)
                 {
                     double temp = 0.0;
 
                     for (int k = 0; k < length; k++)
                     {
-                        temp += a[i, k] * b[k, j];
+                        temp += left[rowStart + k] * right[k * columns + j];
                     }
 
-                    m[i, j] = temp;
+                    result[i * columns + j] = temp;
                 }
-            });
+            }
 
-            return Create(m);
+            RunRows(a.Rows, (long)a.Rows * length * columns, Row);
+
+            return m;
+        }
+
+        // aT * b without allocating the transpose of a
+        internal static Matrix DotTransposeA(Matrix a, Matrix b)
+        {
+            if (a.Rows != b.Rows)
+            {
+                throw new ArgumentException($"Matrix sizes do not match for the transposed dot product: {a.Rows}x{a.Columns} and {b.Rows}x{b.Columns}.");
+            }
+
+            var m = new Matrix(a.Columns, b.Columns);
+            int length = a.Rows;
+            int aColumns = a.Columns;
+            int columns = b.Columns;
+            var left = a._matrix;
+            var right = b._matrix;
+            var result = m._matrix;
+
+            void Row(int i)
+            {
+                for (int j = 0; j < columns; j++)
+                {
+                    double temp = 0.0;
+
+                    for (int k = 0; k < length; k++)
+                    {
+                        temp += left[k * aColumns + i] * right[k * columns + j];
+                    }
+
+                    result[i * columns + j] = temp;
+                }
+            }
+
+            RunRows(m.Rows, (long)m.Rows * length * columns, Row);
+
+            return m;
+        }
+
+        // this += a * bT in place (e.g. the weight gradient deltas * inputsT)
+        internal void AddDotTransposeB(Matrix a, Matrix b)
+        {
+            if (a.Columns != b.Columns || Rows != a.Rows || Columns != b.Rows)
+            {
+                throw new ArgumentException($"Matrix sizes do not match: {Rows}x{Columns} += {a.Rows}x{a.Columns} * ({b.Rows}x{b.Columns})T.");
+            }
+
+            int length = a.Columns;
+            int columns = Columns;
+            var left = a._matrix;
+            var right = b._matrix;
+            var result = _matrix;
+
+            void Row(int i)
+            {
+                for (int j = 0; j < columns; j++)
+                {
+                    double temp = 0.0;
+
+                    for (int k = 0; k < length; k++)
+                    {
+                        temp += left[i * length + k] * right[j * length + k];
+                    }
+
+                    result[i * columns + j] += temp;
+                }
+            }
+
+            RunRows(Rows, (long)Rows * length * columns, Row);
+        }
+
+        // this += b in place
+        internal void AddInPlace(Matrix b)
+        {
+            CheckSameSize(this, b);
+
+            for (int i = 0; i < _matrix.Length; i++)
+            {
+                _matrix[i] += b._matrix[i];
+            }
+        }
+
+        internal void Clear()
+        {
+            Array.Clear(_matrix);
+        }
+
+        // Direct access to the storage for in-place updates (e.g. the optimizers)
+        internal double[] Data { get { return _matrix; } }
+
+        private static void RunRows(int rows, long work, Action<int> row)
+        {
+            if (work >= PARALLEL_THRESHOLD && rows > 1)
+            {
+                Parallel.For(0, rows, row);
+            }
+            else
+            {
+                for (int i = 0; i < rows; i++)
+                {
+                    row(i);
+                }
+            }
         }
 
         public static Matrix operator *(double scalar, Matrix b)
         {
-            double[,] m = new double[b.Rows, b.Columns];
+            var m = new Matrix(b.Rows, b.Columns);
 
-            for (int x = 0; x < b.Rows; x++)
+            for (int i = 0; i < m._matrix.Length; i++)
             {
-                for (int y = 0; y < b.Columns; y++)
-                {
-                    m[x, y] = b[x, y] * scalar;
-                }
+                m._matrix[i] = b._matrix[i] * scalar;
             }
 
-            return Create(m);
+            return m;
         }
 
         public static Matrix operator *(Matrix a, double scalar)
         {
-            double[,] m = new double[a.Rows, a.Columns];
+            var m = new Matrix(a.Rows, a.Columns);
 
-            for (int x = 0; x < a.Rows; x++)
+            for (int i = 0; i < m._matrix.Length; i++)
             {
-                for (int y = 0; y < a.Columns; y++)
-                {
-                    m[x, y] = a[x, y] * scalar;
-                }
+                m._matrix[i] = a._matrix[i] * scalar;
             }
 
-            return Create(m);
+            return m;
         }
 
         /* Division */
@@ -285,80 +358,68 @@ namespace NeuralNetwork
         {
             CheckSameSize(a, b);
 
-            double[,] m = new double[a.Rows, b.Columns];
+            var m = new Matrix(a.Rows, a.Columns);
 
-            for (int i = 0; i < a.Rows; i++)
+            for (int i = 0; i < m._matrix.Length; i++)
             {
-                for (int j = 0; j < a.Columns; j++)
-                {
-                    m[i, j] = a[i, j] / b[i, j];
-                }
+                m._matrix[i] = a._matrix[i] / b._matrix[i];
             }
 
-            return Create(m);
+            return m;
         }
 
         public static Matrix operator /(Matrix a, double scalar)
         {
-            double[,] m = new double[a.Rows, a.Columns];
+            var m = new Matrix(a.Rows, a.Columns);
 
-            for (int x = 0; x < a.Rows; x++)
+            for (int i = 0; i < m._matrix.Length; i++)
             {
-                for (int y = 0; y < a.Columns; y++)
-                {
-                    m[x, y] = a[x, y] / scalar;
-                }
+                m._matrix[i] = a._matrix[i] / scalar;
             }
 
-            return Create(m);
+            return m;
         }
 
         /* Transpose */
 
         public Matrix Transpose()
         {
-            double[,] m = new double[Columns, Rows]; //rows --> cols, cols --> rows
+            var m = new Matrix(Columns, Rows); //rows --> cols, cols --> rows
 
             for (int row = 0; row < Rows; row++)
             {
                 for (int col = 0; col < Columns; col++)
                 {
-                    m[col, row] = _matrix[row, col];
+                    m._matrix[col * Rows + row] = _matrix[row * Columns + col];
                 }
             }
 
-            return Create(m);
+            return m;
         }
 
         /* Loop */
 
         public Matrix Loop(Func<double, double> func)
         {
-            double[,] m = new double[Rows, Columns];
+            var m = new Matrix(Rows, Columns);
 
-            for (int row = 0; row < Rows; row++)
+            for (int i = 0; i < _matrix.Length; i++)
             {
-                for (int col = 0; col < Columns; col++)
-                {
-                    m[row, col] = func(_matrix[row, col]);
-                }
+                m._matrix[i] = func(_matrix[i]);
             }
 
-            return Create(m);
+            return m;
         }
 
         public double Max()
         {
             double maxValue = double.MinValue;
 
-            for (int x = 0; x < Rows; x++)
+            for (int i = 0; i < _matrix.Length; i++)
             {
-                for (int y = 0; y < Columns; y++)
+                if (maxValue < _matrix[i])
                 {
-                    if (maxValue < _matrix[x, y])
-                    {
-                        maxValue = _matrix[x, y];
-                    }
+                    maxValue = _matrix[i];
                 }
             }
 
@@ -369,12 +430,9 @@ namespace NeuralNetwork
         {
             double result = 0.0;
 
-            for (int x = 0; x < Rows; x++)
+            for (int i = 0; i < _matrix.Length; i++)
             {
-                for (int y = 0; y < Columns; y++)
-                {
-                    result += _matrix[x, y];
-                }
+                result += _matrix[i];
             }
 
             return result;
