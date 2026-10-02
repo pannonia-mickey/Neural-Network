@@ -163,7 +163,8 @@ namespace NeuralNetwork
             return CalculateCost(output, target, (aL, y) => -(y * Math.Log(Clip(aL))));
         }
 
-        // dL/da. With a softmax output layer the network uses the fused dL/dz = aL - y instead.
+        // dL/da. With a softmax output layer the network uses the fused dL/dz = aL * sum(y) - y
+        // instead (aL - y for a one-hot target).
         public override Matrix Gradient(Matrix output, Matrix target)
         {
             return GetLossGradient(output, target, (aL, y) => -(y / Clip(aL)));

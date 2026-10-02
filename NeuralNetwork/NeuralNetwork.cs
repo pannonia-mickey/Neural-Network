@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 
@@ -58,8 +57,9 @@ namespace NeuralNetwork
             _fusedOutputGradient = HasFusedOutputGradient(_layer, _lossFunction);
         }
 
-        // For softmax + multiclass cross-entropy (one-hot targets) and sigmoid + binary
-        // cross-entropy the gradient with respect to the pre-activation simplifies to aL - y,
+        // For softmax + multiclass cross-entropy and sigmoid + binary cross-entropy the
+        // gradient with respect to the pre-activation simplifies to aL - y (for softmax with
+        // a target that sums to 1, see FusedOutputGradient for the general form),
         // which is exact and numerically stable even when the output saturates.
         // E.g. sigmoid + BCE: dL/da = (a - y) / (a * (1 - a)) and da/dz = a * (1 - a), the
         // two factors cancel. Computed separately, a saturated output (a ~ 0 or 1) would give
@@ -70,6 +70,21 @@ namespace NeuralNetwork
             var outputActivation = layer.OutputActivation;
             return (outputActivation is SoftmaxActivation && lossFunction is MulticlassCrossEntropy) ||
                    (outputActivation is SigmoidActivation && lossFunction is BinaryCrossEntropy);
+        }
+
+        // dL/dz of the output layer for the combinations of HasFusedOutputGradient.
+        // Background: for softmax, da_i/dz_j = a_i * (delta_ij - a_j), and with
+        // dL/da_i = -y_i / a_i the chain rule gives dL/dz_j = a_j * sum(y) - y_j. For a target
+        // that sums to 1 (one-hot or a probability distribution) this is the familiar aL - y,
+        // but multi-hot, all-zero or unnormalized targets need the sum(y) factor. Sigmoid
+        // works per output, so aL - y is exact for any target there.
+        internal static Matrix FusedOutputGradient(ILossFunction lossFunction, Matrix outputs, Matrix targets)
+        {
+            if (lossFunction is MulticlassCrossEntropy)
+            {
+                return outputs * targets.Data.Sum() - targets;
+            }
+            return outputs - targets;
         }
 
         // For the serialization and tests
@@ -152,7 +167,7 @@ namespace NeuralNetwork
                 throw new ArgumentOutOfRangeException(nameof(batchSize), batchSize, "Batch size must not be negative.");
             }
 
-            return TrainCore(trainingData, null, epochs, dropout, batchSize, gradientClipValue);
+            return TrainCore(trainingData, null, trainingData.Count, epochs, dropout, batchSize, gradientClipValue);
         }
 
         // Like Train with full-batch updates, but every sample's loss and gradient is scaled
@@ -184,7 +199,7 @@ namespace NeuralNetwork
                 throw new ArgumentException("The sum of the sample weights must be positive and finite.", nameof(trainingData));
             }
 
-            return TrainCore(samples, weights, epochs, dropout, 0, gradientClipValue);
+            return TrainCore(samples, weights, totalWeight, epochs, dropout, 0, gradientClipValue);
         }
 
         // Checks the arguments shared by Train and TrainWeighted. Everything is checked before
@@ -203,7 +218,7 @@ namespace NeuralNetwork
             {
                 throw new ArgumentOutOfRangeException(nameof(epochs), epochs, "Number of epochs must not be negative.");
             }
-            CheckClipValue(gradientClipValue);
+            Layer.CheckClipValue(gradientClipValue);
             for (var i = 0; i < trainingData.Count; i++)
             {
                 CheckLength(trainingData[i].input, _layer.NumberOfInputs, $"{nameof(trainingData)}[{i}].input");
@@ -216,14 +231,14 @@ namespace NeuralNetwork
         // non-negative weight per sample with a positive sum. Every mean below, the cost and
         // the gradient of each mini-batch, is weighted the same way: sum(w_i * x_i) / sum(w_i).
         // Without weights that is the plain mean over the samples.
-        private double TrainCore(List<(double[] input, double[] target)> trainingData, double[] weights, int epochs, double dropout, int batchSize, double gradientClipValue)
+        // totalWeight: the sum of the weights (already checked), or the sample count without weights.
+        private double TrainCore(List<(double[] input, double[] target)> trainingData, double[] weights, double totalWeight, int epochs, double dropout, int batchSize, double gradientClipValue)
         {
             if (batchSize == 0 || batchSize > trainingData.Count)
             {
                 batchSize = trainingData.Count;
             }
 
-            double totalWeight = weights != null ? weights.Sum() : trainingData.Count;
             double cost = 0.0;
             double? prevCost = null;
             LastTrainingEpochs = 0;
@@ -259,16 +274,17 @@ namespace NeuralNetwork
                         var inputs = Matrix.ConvertToMatrix(input);
                         var output = _layer.Forward(inputs, dropout).ConvertToArray();
 
+                        // A diverged network gives a NaN or infinite cost, which is returned
+                        // to the caller (see note 4), not treated as an internal error
                         cost += _lossFunction.Function(output, target) * weight;
                         batchWeight += weight;
-                        Debug.Assert(double.IsNaN(cost) == false, "Cost function has returned a NaN result.");
 
                         // The partial derivative of the error with respect to actual output,
                         // or with respect to the output pre-activation if the gradient is fused
                         Matrix outputs = Matrix.ConvertToMatrix(output);
                         Matrix targets = Matrix.ConvertToMatrix(target);
                         Matrix dError = _fusedOutputGradient
-                            ? outputs - targets
+                            ? FusedOutputGradient(_lossFunction, outputs, targets)
                             : _lossFunction.Gradient(outputs, targets);
                         if (weights != null)
                         {
@@ -280,9 +296,17 @@ namespace NeuralNetwork
                     // Optimize divides the accumulated sum by its "batch size". Without weights
                     // that is the sample count (the last mini-batch can be smaller than
                     // batchSize); with weights the total weight turns the sum into the weighted
-                    // mean. Weighted training is full-batch, so batchWeight is the positive sum
-                    // checked by TrainWeighted.
-                    _layer.Optimize(batchWeight, gradientClipValue);
+                    // mean. A weighted mini-batch can have only zero weights (TrainWeighted
+                    // checks the total, not every batch): its weighted mean is undefined, so
+                    // there is no step, and its accumulated gradients are dropped.
+                    if (batchWeight > 0.0)
+                    {
+                        _layer.Optimize(batchWeight, gradientClipValue);
+                    }
+                    else
+                    {
+                        _layer.ClearGradients();
+                    }
                 }
 
                 cost /= totalWeight;
@@ -316,7 +340,7 @@ namespace NeuralNetwork
                 return;
             }
 
-            CheckClipValue(gradientClipValue);
+            Layer.CheckClipValue(gradientClipValue);
 
             // Check every sample before backpropagating any of them: an exception halfway
             // through would leave the gradients of the earlier samples in the accumulators,
@@ -350,28 +374,13 @@ namespace NeuralNetwork
         // All weights and biases in a flat array, see Layer.GetWeightsFlattened
         public double[] GetWeightsFlattened()
         {
-            var buffer = new List<double>();
-            _layer.GetWeightsFlattened(buffer);
-            return buffer.ToArray();
+            return _layer.GetWeightsFlattened();
         }
 
+        // See Layer.SetWeightsFlattened, which also checks the arguments
         public void SetWeightsFlattened(double[] weights, ref int offset)
         {
-            if (weights == null)
-            {
-                throw new ArgumentNullException(nameof(weights));
-            }
-
             _layer.SetWeightsFlattened(weights, ref offset);
-        }
-
-        private static void CheckClipValue(double gradientClipValue)
-        {
-            // Written as a negated check so that NaN is rejected too
-            if (!(gradientClipValue >= 0.0))
-            {
-                throw new ArgumentOutOfRangeException(nameof(gradientClipValue), gradientClipValue, "Gradient clip value must not be negative (0 turns clipping off).");
-            }
         }
 
         private static void CheckLength(double[] array, int expectedLength, string name)

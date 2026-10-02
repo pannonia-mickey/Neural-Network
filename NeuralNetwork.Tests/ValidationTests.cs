@@ -76,6 +76,50 @@ namespace NeuralNetwork.Tests
             Assert.Equal(before, network.Forward(new double[] { 0, 1 }));
         }
 
+        // A diverged training run returns NaN to the caller instead of failing (a Debug.Assert
+        // on the cost used to terminate the test host in Debug builds)
+        [Fact]
+        public void DivergedTrainingReturnsNaN()
+        {
+            RandomGen.SetSeed(5);
+            var network = new NN(new Layer(1, ActivationType.LINEAR, 1), LossType.MSE, OptimizerType.SGD, 1.0);
+            var data = new List<(double[], double[])> { (new double[] { 1e300 }, new double[] { 0 }) };
+
+            Assert.True(double.IsNaN(network.Train(data, 5)));
+        }
+
+        // An invalid call must not change the parameters or drop the accumulated gradients
+        [Theory]
+        [InlineData(0.0, 0.0)]
+        [InlineData(-1.0, 0.0)]
+        [InlineData(double.NaN, 0.0)]
+        [InlineData(double.PositiveInfinity, 0.0)]
+        [InlineData(1.0, -1.0)]
+        [InlineData(1.0, double.NaN)]
+        public void LayerOptimizeRejectsInvalidArguments(double batchSize, double gradientClipValue)
+        {
+            RandomGen.SetSeed(6);
+            var layer = new Layer(2, ActivationType.TANH, 3).AddLayer(ActivationType.LINEAR, 1);
+            layer.SetOptimizer(OptimizerType.SGD, 0.1);
+            var reference = layer.Clone();
+            foreach (var l in new[] { layer, reference })
+            {
+                l.Forward(Matrix.ConvertToMatrix(new double[] { 0.5, -0.5 }));
+                l.Backpropagate(Matrix.ConvertToMatrix(new double[] { 1.0 }));
+            }
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => layer.Optimize(batchSize, gradientClipValue));
+
+            // A valid step afterwards gives the same result as on the untouched clone
+            layer.Optimize(1.0);
+            reference.Optimize(1.0);
+            var weights = new List<double>();
+            var expected = new List<double>();
+            layer.GetWeightsFlattened(weights);
+            reference.GetWeightsFlattened(expected);
+            Assert.Equal(expected, weights);
+        }
+
         [Fact]
         public void TrainOnGradientsChecksTheWholeBatchFirst()
         {

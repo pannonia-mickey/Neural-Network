@@ -9,8 +9,8 @@ A small, dependency-free feed-forward neural network library in C# (.NET 9), wri
 - **Losses:** MSE, Huber, binary cross-entropy, multiclass cross-entropy
 - **Optimizers:** SGD, Momentum, AdaGrad, Adam
 - **Training options:** full-batch or mini-batch training (reshuffled every epoch), dropout, element-wise gradient clipping, and early stopping when the cost converges
-- **Numerically stable output gradients:** for softmax + multiclass cross-entropy and sigmoid + binary cross-entropy, the output layer's gradient is computed directly as `a − y`
-- **Weight initialization** based on the activation: Glorot for sigmoid, tanh and softmax; He for the ReLU family
+- **Numerically stable output gradients:** for softmax + multiclass cross-entropy and sigmoid + binary cross-entropy, the output layer's gradient is computed directly as `a − y` (for softmax `a·Σy − y`, which is the same for one-hot targets)
+- **Weight initialization** based on the activation: Glorot for sigmoid, tanh and softmax; He for all other activations (the ReLU family and linear)
 - **Reinforcement-learning helpers:**
   - sample-weighted training (`TrainWeighted`)
   - training from caller-supplied output gradients (`TrainOnGradients`)

@@ -53,7 +53,8 @@ namespace NeuralNetwork.Tests
         {
             var output = Forward(layer, input, dropout);
             var targets = Matrix.ConvertToMatrix(target);
-            var dError = fused ? output - targets : LossFunctionFactory.Get(lossType).Gradient(output, targets);
+            var lossFunction = LossFunctionFactory.Get(lossType);
+            var dError = fused ? NN.FusedOutputGradient(lossFunction, output, targets) : lossFunction.Gradient(output, targets);
             var analytic = layer.Backpropagate(dError, fused).ConvertToArray();
 
             double maxError = 0.0;

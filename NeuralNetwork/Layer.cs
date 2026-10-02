@@ -262,7 +262,43 @@ namespace NeuralNetwork
         // gradientClipValue: if positive, every element of the mean gradient is clipped to
         // [-gradientClipValue, gradientClipValue] against exploding gradients
         // batchSize is a double so that weighted training can pass the total sample weight.
+        // It must be positive and finite: 0 would turn every parameter into NaN or Infinity,
+        // a negative value would step uphill (gradient ascent).
+        // Both arguments are checked before any layer changes, so an invalid call leaves the
+        // parameters and the accumulated gradients untouched.
         public void Optimize(double batchSize, double gradientClipValue = 0.0)
+        {
+            // Written as a negated check so that NaN is rejected too
+            if (!(batchSize > 0.0) || double.IsPositiveInfinity(batchSize))
+            {
+                throw new ArgumentOutOfRangeException(nameof(batchSize), batchSize, "Batch size must be positive and finite.");
+            }
+            CheckClipValue(gradientClipValue);
+
+            OptimizeCore(batchSize, gradientClipValue);
+        }
+
+        internal static void CheckClipValue(double gradientClipValue)
+        {
+            // Written as a negated check so that NaN is rejected too
+            if (!(gradientClipValue >= 0.0))
+            {
+                throw new ArgumentOutOfRangeException(nameof(gradientClipValue), gradientClipValue, "Gradient clip value must not be negative (0 turns clipping off).");
+            }
+        }
+
+        // Clears the accumulated gradients of this and all following layers without
+        // changing the parameters (e.g. after a mini-batch whose sample weights are all 0)
+        internal void ClearGradients()
+        {
+            for (var layer = this; layer != null; layer = layer._next)
+            {
+                layer._dWeights.Clear();
+                layer._dBias.Clear();
+            }
+        }
+
+        private void OptimizeCore(double batchSize, double gradientClipValue)
         {
             // The accumulated gradients are sums, dividing by the batch size gives the mean.
             // The mean keeps the step size independent of the batch size, so the same
@@ -280,7 +316,7 @@ namespace NeuralNetwork
 
             if (_next != null)
             {
-                _next.Optimize(batchSize, gradientClipValue);
+                _next.OptimizeCore(batchSize, gradientClipValue);
             }
         }
 
@@ -355,13 +391,32 @@ namespace NeuralNetwork
         // row by row, then the bias
         public void GetWeightsFlattened(List<double> buffer)
         {
-            buffer.AddRange(_weights.Data);
-            buffer.AddRange(_bias.Data);
-
-            if (_next != null)
+            if (buffer == null)
             {
-                _next.GetWeightsFlattened(buffer);
+                throw new ArgumentNullException(nameof(buffer));
             }
+
+            buffer.Capacity = Math.Max(buffer.Capacity, buffer.Count + ParameterCount);
+            for (Layer layer = this; layer != null; layer = layer._next)
+            {
+                buffer.AddRange(layer._weights.Data);
+                buffer.AddRange(layer._bias.Data);
+            }
+        }
+
+        // Same layout as GetWeightsFlattened, in an exactly sized array
+        internal double[] GetWeightsFlattened()
+        {
+            var weights = new double[ParameterCount];
+            int offset = 0;
+            for (Layer layer = this; layer != null; layer = layer._next)
+            {
+                Array.Copy(layer._weights.Data, 0, weights, offset, layer._weights.Data.Length);
+                offset += layer._weights.Data.Length;
+                Array.Copy(layer._bias.Data, 0, weights, offset, layer._bias.Data.Length);
+                offset += layer._bias.Data.Length;
+            }
+            return weights;
         }
 
         // Number of weights and biases in this and all following layers
