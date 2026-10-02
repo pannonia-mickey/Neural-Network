@@ -54,6 +54,7 @@ namespace NeuralNetwork
         public abstract double Function(double[] output, double[] target);
         public abstract Matrix Gradient(Matrix output, Matrix target);
 
+        // The cost is the sum over the outputs, so Gradient is exactly its derivative
         protected double CalculateCost(double[] output, double[] target, Func<double, double, double> lossFunction)
         {
             double sumValue = 0.0;
@@ -63,7 +64,7 @@ namespace NeuralNetwork
                 sumValue += lossFunction(output[i], target[i]);
             }
 
-            return (sumValue / output.Length);
+            return sumValue;
         }
 
         protected Matrix GetLossGradient(Matrix output, Matrix target, Func<double, double, double> lossGradient)
