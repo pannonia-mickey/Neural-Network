@@ -23,13 +23,16 @@ namespace NeuralNetwork.Tests
         // Gradient must be the derivative of Function with respect to every output
         [Theory]
         [InlineData(LossType.MSE)]
+        [InlineData(LossType.HUBER)]
         [InlineData(LossType.BINARY_CROSS_ENTROPY)]
         [InlineData(LossType.MULTICLASS_CROSS_ENTROPY)]
         public void GradientIsTheDerivativeOfTheCost(LossType lossType)
         {
             var loss = LossFunctionFactory.Get(lossType);
             var output = new[] { 0.2, 0.7, 0.1 };
-            var target = lossType == LossType.MSE ? new[] { 0.5, -1.0, 2.0 } : new[] { 0.0, 1.0, 0.0 };
+            // For the regression losses the errors are -0.3, 1.7 and -1.9, so Huber is tested
+            // in both its quadratic and its linear part
+            var target = lossType is LossType.MSE or LossType.HUBER ? new[] { 0.5, -1.0, 2.0 } : new[] { 0.0, 1.0, 0.0 };
 
             var gradient = loss.Gradient(Matrix.ConvertToMatrix(output), Matrix.ConvertToMatrix(target)).ConvertToArray();
 
@@ -48,6 +51,7 @@ namespace NeuralNetwork.Tests
 
         [Theory]
         [InlineData(LossType.MSE)]
+        [InlineData(LossType.HUBER)]
         [InlineData(LossType.BINARY_CROSS_ENTROPY)]
         [InlineData(LossType.MULTICLASS_CROSS_ENTROPY)]
         public void CostMatchesReference(LossType lossType)
@@ -57,6 +61,25 @@ namespace NeuralNetwork.Tests
 
             Assert.Equal(TestHelpers.ReferenceLoss(lossType, output, target),
                          LossFunctionFactory.Get(lossType).Function(output, target), 1e-12);
+        }
+
+        // Huber with delta = 1: 0.5 * e^2 for |e| <= 1, |e| - 0.5 above. At the boundary both
+        // pieces give 0.5 and the gradient is +-1 from both sides, so the loss is smooth there.
+        [Theory]
+        [InlineData(0.5, 0.125, 0.5)]
+        [InlineData(-0.5, 0.125, -0.5)]
+        [InlineData(1.0, 0.5, 1.0)]
+        [InlineData(-1.0, 0.5, -1.0)]
+        [InlineData(3.0, 2.5, 1.0)]
+        [InlineData(-3.0, 2.5, -1.0)]
+        public void HuberIsQuadraticThenLinear(double error, double expectedLoss, double expectedGradient)
+        {
+            var loss = LossFunctionFactory.Get(LossType.HUBER);
+            var output = new[] { 2.0 + error };
+            var target = new[] { 2.0 };
+
+            Assert.Equal(expectedLoss, loss.Function(output, target), 1e-12);
+            Assert.Equal(expectedGradient, loss.Gradient(Matrix.ConvertToMatrix(output), Matrix.ConvertToMatrix(target))[0, 0], 1e-12);
         }
 
         [Theory]

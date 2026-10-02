@@ -10,6 +10,31 @@ namespace NeuralNetwork.Tests
         }
 
         [Fact]
+        public void AdaGradMatchesReferenceImplementation()
+        {
+            const double learningRate = 0.05, epsilon = 1e-8;
+            var optimizer = OptimizerFactory.Get(OptimizerType.ADAGRAD, 1, 1, learningRate);
+            var weights = Matrix.ConvertToMatrix(new[] { 1.0 });
+            var bias = Matrix.ConvertToMatrix(new[] { -1.0 });
+
+            // Duchi et al. (2011): the step is divided by the root of the summed squared gradients
+            double w = 1.0, sum = 0.0;
+
+            for (int t = 1; t <= 500; t++)
+            {
+                var g = Math.Sin(t) + 0.3;
+                optimizer.OneStep(ref weights, ref bias,
+                                  Matrix.ConvertToMatrix(new[] { g }), Matrix.ConvertToMatrix(new[] { -g }));
+
+                sum += g * g;
+                w -= learningRate * g / (Math.Sqrt(sum) + epsilon);
+
+                Assert.Equal(w, weights[0, 0], 1e-12);
+                Assert.Equal(-w, bias[0, 0], 1e-12);
+            }
+        }
+
+        [Fact]
         public void AdamMatchesReferenceImplementation()
         {
             const double learningRate = 0.01, beta1 = 0.9, beta2 = 0.999, epsilon = 1e-8;

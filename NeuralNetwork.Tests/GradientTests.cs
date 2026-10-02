@@ -16,6 +16,7 @@ namespace NeuralNetwork.Tests
         [InlineData(ActivationType.SIGMOID, LossType.BINARY_CROSS_ENTROPY, false)]
         [InlineData(ActivationType.SIGMOID, LossType.MSE, false)]
         [InlineData(ActivationType.LINEAR, LossType.MSE, false)]
+        [InlineData(ActivationType.LINEAR, LossType.HUBER, false)]
         public void OutputLayerGradientMatchesFiniteDifference(ActivationType outputActivation, LossType lossType, bool fused)
         {
             RandomGen.SetSeed(1);
@@ -48,6 +49,21 @@ namespace NeuralNetwork.Tests
             Assert.True(error < MaxRelativeError, $"max relative error {error:E2}");
         }
 
+        // Targets far from the output, so backprop goes through the linear (clipped) part of Huber
+        [Fact]
+        public void HuberGradientMatchesFiniteDifferenceForLargeErrors()
+        {
+            RandomGen.SetSeed(2);
+            var layer = new Layer(3, ActivationType.TANH, 5).AddLayer(ActivationType.LINEAR, 2);
+            var target = new double[] { 5.0, -5.0 };
+            var output = layer.Forward(Matrix.ConvertToMatrix(Input)).ConvertToArray();
+            Assert.All(output.Zip(target), p => Assert.True(Math.Abs(p.First - p.Second) > 1.0));
+
+            var error = TestHelpers.MaxGradientError(layer, LossType.HUBER, Input, target);
+
+            Assert.True(error < MaxRelativeError, $"max relative error {error:E2}");
+        }
+
         static IEnumerable<(Matrix matrix, int row, int col)> AllParameters(NN network)
         {
             for (var layer = network.FirstLayer; layer != null; layer = layer.Next)
@@ -75,13 +91,29 @@ namespace NeuralNetwork.Tests
         [InlineData(ActivationType.SOFTMAX, LossType.MSE)]
         [InlineData(ActivationType.SIGMOID, LossType.MSE)]
         [InlineData(ActivationType.LINEAR, LossType.MSE)]
+        [InlineData(ActivationType.LINEAR, LossType.HUBER)]
         public void TrainStepFollowsTheCostGradient(ActivationType outputActivation, LossType lossType)
+        {
+            AssertTrainStepFollowsTheCostGradient(outputActivation, lossType, new double[] { 0, 1, 0 });
+        }
+
+        // The fused softmax gradient must stay exact for targets that do not sum to 1
+        [Theory]
+        [InlineData(new double[] { 1, 1, 0 })]
+        [InlineData(new double[] { 0, 0, 0 })]
+        [InlineData(new double[] { 0.2, 0.5, 0.1 })]
+        [InlineData(new double[] { 0.25, 0.5, 0.25 })]
+        public void FusedSoftmaxStepFollowsTheCostGradientForAnyTarget(double[] target)
+        {
+            AssertTrainStepFollowsTheCostGradient(ActivationType.SOFTMAX, LossType.MULTICLASS_CROSS_ENTROPY, target);
+        }
+
+        static void AssertTrainStepFollowsTheCostGradient(ActivationType outputActivation, LossType lossType, double[] target)
         {
             const double learningRate = 0.1;
             RandomGen.SetSeed(4);
             var network = new NN(new Layer(3, ActivationType.TANH, 4).AddLayer(outputActivation, 3),
                                  lossType, OptimizerType.SGD, learningRate);
-            var target = new double[] { 0, 1, 0 };
 
             var parameters = AllParameters(network).ToList();
             var numeric = parameters.Select(p =>

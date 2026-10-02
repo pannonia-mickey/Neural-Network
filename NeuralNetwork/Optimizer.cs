@@ -207,26 +207,17 @@ namespace NeuralNetwork
 
         public override void OneStep(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
         {
-            for (var x = 0; x < weights.Rows; x++)
+            Update(weights.Data, _mW.Data, dWeights.Data);
+            Update(bias.Data, _mB.Data, dBias.Data);
+        }
+
+        // In place, same arithmetic as acc += g * g; w -= learningRate * g / (sqrt(acc) + EPSILON)
+        private void Update(double[] w, double[] acc, double[] g)
+        {
+            for (int i = 0; i < w.Length; i++)
             {
-                for (var y = 0; y < weights.Columns; y++)
-                {
-                    _mW[x, y] += Math.Pow(dWeights[x, y], 2);
-
-                    var diff = _learningRate * dWeights[x, y] / (Math.Sqrt(_mW[x, y]) + EPSILON);
-                    weights[x, y] -= diff;
-                }
-            }
-
-            for (var x = 0; x < bias.Rows; x++)
-            {
-                for (var y = 0; y < bias.Columns; y++)
-                {
-                    _mB[x, y] += Math.Pow(dBias[x, y], 2);
-
-                    var diff = _learningRate * dBias[x, y] / (Math.Sqrt(_mB[x, y]) + EPSILON);
-                    bias[x, y] -= diff;
-                }
+                acc[i] += g[i] * g[i];
+                w[i] -= _learningRate * g[i] / (Math.Sqrt(acc[i]) + EPSILON);
             }
         }
     }

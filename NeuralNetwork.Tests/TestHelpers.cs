@@ -25,6 +25,8 @@ namespace NeuralNetwork.Tests
                 sum += lossType switch
                 {
                     LossType.MSE => 0.5 * (a - y) * (a - y),
+                    // delta = 1
+                    LossType.HUBER => Math.Abs(a - y) <= 1.0 ? 0.5 * (a - y) * (a - y) : Math.Abs(a - y) - 0.5,
                     LossType.MULTICLASS_CROSS_ENTROPY => -y * Math.Log(a),
                     LossType.BINARY_CROSS_ENTROPY => -(y * Math.Log(a) + (1 - y) * Math.Log(1 - a)),
                     _ => throw new ArgumentOutOfRangeException(nameof(lossType)),
@@ -51,7 +53,8 @@ namespace NeuralNetwork.Tests
         {
             var output = Forward(layer, input, dropout);
             var targets = Matrix.ConvertToMatrix(target);
-            var dError = fused ? output - targets : LossFunctionFactory.Get(lossType).Gradient(output, targets);
+            var lossFunction = LossFunctionFactory.Get(lossType);
+            var dError = fused ? NN.FusedOutputGradient(lossFunction, output, targets) : lossFunction.Gradient(output, targets);
             var analytic = layer.Backpropagate(dError, fused).ConvertToArray();
 
             double maxError = 0.0;
