@@ -1,3 +1,4 @@
 <Solution>
   <Project Path="NeuralNetwork.csproj" />
+  <Project Path="NeuralNetwork.Tests/NeuralNetwork.Tests.csproj" />
 </Solution>

@@ -1,94 +1,262 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 
 namespace NeuralNetwork
 {
     /// <summary>
     /// Notes:
     /// 1. ReLU activation function is the most trainable.
-    /// 2. Use output layer with Linear activation function only if the loss function is MSE because.
-    ///    Linear activation function can return negative value and Log(x) is undefined when x is negative.
+    /// 2. Use an output layer with Linear activation function only if the loss function is MSE, because
+    ///    the Linear activation function can return negative values and Log(x) is undefined for them.
+    /// 3. Typical combinations: regression = LINEAR + MSE, binary classification = SIGMOID +
+    ///    BINARY_CROSS_ENTROPY, multiclass classification = SOFTMAX + MULTICLASS_CROSS_ENTROPY.
+    /// 4. The learning rate is the most important hyperparameter: too large and the cost
+    ///    oscillates or diverges (NaN), too small and the training is very slow.
     /// </summary>
     
-    [Serializable]
     public class NeuralNetwork
     {
+        // Training stops early if the epoch cost changes less than this
         const double TOLERANCE = 1e-8;
 
-        private Layer _layer;
-        [NonSerialized]
-        private ILossFunction _lossFunction;
+        private readonly Layer _layer; // First layer of the linked layer chain
+        // True if the output layer receives dL/dz = aL - y instead of dL/da (see HasFusedOutputGradient)
+        private readonly bool _fusedOutputGradient;
+        private readonly LossType _lossType;
+        private readonly ILossFunction _lossFunction;
+        private readonly OptimizerType _optimizerType;
+        private readonly double _learningRate;
 
-        public NeuralNetwork(Layer layer, LossType lossType, OptimizerType optimizerType)
+        // learningRate: null means the default learning rate of the optimizer
+        // (see OptimizerFactory.GetDefaultLearningRate)
+        public NeuralNetwork(Layer layer, LossType lossType, OptimizerType optimizerType, double? learningRate = null)
+            : this(layer, lossType, optimizerType, learningRate ?? OptimizerFactory.GetDefaultLearningRate(optimizerType), true)
         {
+        }
+
+        // The layers must already have their optimizers (used by Clone and the deserialization)
+        internal static NeuralNetwork WithLayerOptimizers(Layer layer, LossType lossType, OptimizerType optimizerType, double learningRate)
+        {
+            return new NeuralNetwork(layer, lossType, optimizerType, learningRate, false);
+        }
+
+        private NeuralNetwork(Layer layer, LossType lossType, OptimizerType optimizerType, double learningRate, bool setOptimizer)
+        {
+            if (setOptimizer)
+            {
+                layer.SetOptimizer(optimizerType, learningRate);
+            }
+
             _layer = layer;
-            _layer.SetOptimizer(optimizerType);
+            _lossType = lossType;
             _lossFunction = LossFunctionFactory.Get(lossType);
+            _optimizerType = optimizerType;
+            _learningRate = learningRate;
+            _fusedOutputGradient = HasFusedOutputGradient(_layer, _lossFunction);
         }
 
-        private NeuralNetwork(Layer layer, ILossFunction lossFunction)
+        // For softmax + multiclass cross-entropy (one-hot targets) and sigmoid + binary
+        // cross-entropy the gradient with respect to the pre-activation simplifies to aL - y,
+        // which is exact and numerically stable even when the output saturates.
+        // E.g. sigmoid + BCE: dL/da = (a - y) / (a * (1 - a)) and da/dz = a * (1 - a), the
+        // two factors cancel. Computed separately, a saturated output (a ~ 0 or 1) would give
+        // a huge dL/da times a tiny da/dz, which loses precision or underflows to zero, and
+        // the network would stop learning exactly when it is confidently wrong.
+        private static bool HasFusedOutputGradient(Layer layer, ILossFunction lossFunction)
         {
-            _layer = layer;
-            _lossFunction = lossFunction;
+            var outputActivation = layer.OutputActivation;
+            return (outputActivation is SoftmaxActivation && lossFunction is MulticlassCrossEntropy) ||
+                   (outputActivation is SigmoidActivation && lossFunction is BinaryCrossEntropy);
         }
+
+        // For the serialization and tests
+        internal Layer FirstLayer { get { return _layer; } }
+        internal LossType LossType { get { return _lossType; } }
+        internal OptimizerType OptimizerType { get { return _optimizerType; } }
+        internal double LearningRate { get { return _learningRate; } }
 
         public NeuralNetwork Clone()
         {
-            return new NeuralNetwork(_layer.Clone(), _lossFunction);
+            return WithLayerOptimizers(_layer.Clone(), _lossType, _optimizerType, _learningRate);
+        }
+
+        // Saves the architecture, the weights, the loss function and the optimizer settings
+        // as JSON. The optimizer state (e.g. Adam moments) is not saved, a loaded network
+        // continues training with a reset optimizer.
+        public string ToJson()
+        {
+            return NetworkSerializer.ToJson(this);
+        }
+
+        // Throws InvalidDataException if the JSON is malformed or describes an invalid network
+        public static NeuralNetwork FromJson(string json)
+        {
+            return NetworkSerializer.FromJson(json);
+        }
+
+        public void Save(string path)
+        {
+            File.WriteAllText(path, ToJson());
+        }
+
+        public static NeuralNetwork Load(string path)
+        {
+            return FromJson(File.ReadAllText(path));
         }
 
         public double[] Forward(double[] inputArray)
         {
+            CheckLength(inputArray, _layer.NumberOfInputs, nameof(inputArray));
+
             var inputs = Matrix.ConvertToMatrix(inputArray);
             var outputs = _layer.Forward(inputs);
             return outputs.ConvertToArray();
         }
 
-        public double Train(List<(double[] input, double[] target)> batch, int epochs, double dropout = 0.0)
+        // Number of epochs run by the last Train() call, less than the requested
+        // epochs if the training stopped early because the cost converged
+        public int LastTrainingEpochs { get; private set; }
+
+        // Clears the optimizer state (e.g. Adam moments). Train() keeps the state between
+        // calls, so training can be continued with further Train() calls.
+        public void ResetOptimizer()
         {
+            _layer.ResetOptimizer();
+        }
+
+        // Trains the network and returns the mean cost per sample of the last epoch.
+        // dropout: probability of dropping a hidden node during training (Forward never drops).
+        // batchSize: number of samples per parameter update; 0 means the whole training set
+        // (full-batch gradient descent). Mini-batches are drawn from a reshuffled order every epoch.
+        //
+        // Background: training is gradient descent on the mean loss. One EPOCH is one pass
+        // over the whole training set. For every sample: forward pass -> loss -> gradient of
+        // the loss -> backpropagation, which accumulates the parameter gradients. After every
+        // mini-batch the optimizer moves the parameters a small step against the mean
+        // gradient (the direction in which the loss decreases fastest).
+        // The batch size is a trade-off: the full batch gives the exact gradient but only one
+        // update per epoch; small batches give a noisy estimate but many more updates, and
+        // the noise can even help escape poor local minima. batchSize = 1 is the classic
+        // stochastic gradient descent. Reshuffling every epoch makes the batches different,
+        // so the network does not learn the order of the samples.
+        public double Train(List<(double[] input, double[] target)> trainingData, int epochs, double dropout = 0.0, int batchSize = 0)
+        {
+            if (trainingData == null)
+            {
+                throw new ArgumentNullException(nameof(trainingData));
+            }
+            if (trainingData.Count == 0)
+            {
+                throw new ArgumentException("Training data must not be empty.", nameof(trainingData));
+            }
+            if (epochs < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(epochs), epochs, "Number of epochs must not be negative.");
+            }
+            if (batchSize < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(batchSize), batchSize, "Batch size must not be negative.");
+            }
+            for (var i = 0; i < trainingData.Count; i++)
+            {
+                CheckLength(trainingData[i].input, _layer.NumberOfInputs, $"{nameof(trainingData)}[{i}].input");
+                CheckLength(trainingData[i].target, _layer.NetworkOutputs, $"{nameof(trainingData)}[{i}].target");
+            }
+
+            if (batchSize == 0 || batchSize > trainingData.Count)
+            {
+                batchSize = trainingData.Count;
+            }
+
             double cost = 0.0;
             double? prevCost = null;
+            LastTrainingEpochs = 0;
 
-            _layer.ResetOptimizer();
+            // Indices into trainingData; shuffling these keeps the caller's list unchanged
+            var order = new int[trainingData.Count];
+            for (var i = 0; i < order.Length; i++)
+            {
+                order[i] = i;
+            }
 
             for (var epoch = 0; epoch < epochs; epoch++)
             {
                 cost = 0.0;
 
-                foreach (var (input, target) in batch)
+                if (batchSize < trainingData.Count)
                 {
-                    var inputs = Matrix.ConvertToMatrix(input);
-                    var output = _layer.Forward(inputs, dropout).ConvertToArray();
-
-                    cost += _lossFunction.Function(output, target);
-                    Debug.Assert(double.IsNaN(cost) == false, "Cost function has returned a NaN result.");
-
-                    // The partial derivate of the error with respect to actual output
-                    Matrix dError = _lossFunction.Gradient(Matrix.ConvertToMatrix(output), Matrix.ConvertToMatrix(target));
-                    _layer.Backpropagate(dError);
+                    Shuffle(order);
                 }
 
-                cost /= batch.Count;
-
-                _layer.Optimize(batch.Count);
-
-                // Check whether the cost is converging
-                if (prevCost != null)
+                for (var batchStart = 0; batchStart < order.Length; batchStart += batchSize)
                 {
-                    if (((prevCost >  cost) && ((prevCost - cost) < TOLERANCE)) ||
-                        ((prevCost <= cost) && ((cost - prevCost) < TOLERANCE)))
+                    var batchEnd = Math.Min(batchStart + batchSize, order.Length);
+
+                    // Every sample adds its gradient to the layers' accumulators,
+                    // the parameters are updated only once per mini-batch
+                    for (var i = batchStart; i < batchEnd; i++)
                     {
-                        // Early stopping
-                        Console.WriteLine("Early stop...");
-                        break;
+                        var (input, target) = trainingData[order[i]];
+
+                        var inputs = Matrix.ConvertToMatrix(input);
+                        var output = _layer.Forward(inputs, dropout).ConvertToArray();
+
+                        cost += _lossFunction.Function(output, target);
+                        Debug.Assert(double.IsNaN(cost) == false, "Cost function has returned a NaN result.");
+
+                        // The partial derivative of the error with respect to actual output,
+                        // or with respect to the output pre-activation if the gradient is fused
+                        Matrix outputs = Matrix.ConvertToMatrix(output);
+                        Matrix targets = Matrix.ConvertToMatrix(target);
+                        Matrix dError = _fusedOutputGradient
+                            ? outputs - targets
+                            : _lossFunction.Gradient(outputs, targets);
+                        _layer.Backpropagate(dError, _fusedOutputGradient);
                     }
+
+                    // The last mini-batch can be smaller than batchSize
+                    _layer.Optimize(batchEnd - batchStart);
+                }
+
+                cost /= trainingData.Count;
+                LastTrainingEpochs++;
+
+                // Early stopping if the cost has converged. Note: this checks the training cost
+                // only, so it detects that training has stalled, not overfitting (which would
+                // need a separate validation set).
+                if (prevCost != null && Math.Abs(cost - prevCost.Value) < TOLERANCE)
+                {
+                    break;
                 }
 
                 prevCost = cost;
             }
 
             return cost;
+        }
+
+        private static void CheckLength(double[] array, int expectedLength, string name)
+        {
+            if (array == null)
+            {
+                throw new ArgumentNullException(name);
+            }
+            if (array.Length != expectedLength)
+            {
+                throw new ArgumentException($"Expected {expectedLength} values, got {array.Length}.", name);
+            }
+        }
+
+        // Fisher-Yates shuffle
+        private static void Shuffle(int[] array)
+        {
+            for (var i = array.Length - 1; i > 0; i--)
+            {
+                var j = (int)(RandomGen.NextDouble() * (i + 1));
+                (array[i], array[j]) = (array[j], array[i]);
+            }
         }
     }
 }
