@@ -183,7 +183,7 @@ namespace NeuralNetwork
                 weights[i] = weight;
                 totalWeight += weight;
             }
-            if (!(totalWeight > 0.0) || double.IsInfinity(totalWeight))
+            if (!Guard.IsPositiveFinite(totalWeight))
             {
                 throw new ArgumentException("The sum of the sample weights must be positive and finite.", nameof(trainingData));
             }
@@ -208,10 +208,18 @@ namespace NeuralNetwork
                 throw new ArgumentOutOfRangeException(nameof(epochs), epochs, "Number of epochs must not be negative.");
             }
             Layer.CheckClipValue(gradientClipValue);
-            for (var i = 0; i < trainingData.Count; i++)
+            CheckSamples(trainingData, nameof(trainingData), "target");
+        }
+
+        // Checks that every sample has one input per network input and one output-sized
+        // vector (a target or an output gradient) per network output.
+        // The parameter names identify the bad sample, e.g. "trainingData[3].target".
+        private void CheckSamples(IList<(double[] input, double[] output)> samples, string name, string outputName)
+        {
+            for (var i = 0; i < samples.Count; i++)
             {
-                CheckLength(trainingData[i].input, _layer.NumberOfInputs, $"{nameof(trainingData)}[{i}].input");
-                CheckLength(trainingData[i].target, _layer.NetworkOutputs, $"{nameof(trainingData)}[{i}].target");
+                CheckLength(samples[i].input, _layer.NumberOfInputs, $"{name}[{i}].input");
+                CheckLength(samples[i].output, _layer.NetworkOutputs, $"{name}[{i}].{outputName}");
             }
         }
 
@@ -335,11 +343,7 @@ namespace NeuralNetwork
             // Check every sample before backpropagating any of them: an exception halfway
             // through would leave the gradients of the earlier samples in the accumulators,
             // and they would be added to the next update
-            for (var i = 0; i < batch.Count; i++)
-            {
-                CheckLength(batch[i].input, _layer.NumberOfInputs, $"{nameof(batch)}[{i}].input");
-                CheckLength(batch[i].outputGradient, _layer.NetworkOutputs, $"{nameof(batch)}[{i}].outputGradient");
-            }
+            CheckSamples(batch, nameof(batch), "outputGradient");
 
             foreach (var (input, outputGradient) in batch)
             {

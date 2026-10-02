@@ -260,11 +260,7 @@ namespace NeuralNetwork
         // parameters and the accumulated gradients untouched.
         public void Optimize(double batchSize, double gradientClipValue = 0.0)
         {
-            // Written as a negated check so that NaN is rejected too
-            if (!(batchSize > 0.0) || double.IsPositiveInfinity(batchSize))
-            {
-                throw new ArgumentOutOfRangeException(nameof(batchSize), batchSize, "Batch size must be positive and finite.");
-            }
+            Guard.PositiveFinite(batchSize, nameof(batchSize), "Batch size must be positive and finite.");
             CheckClipValue(gradientClipValue);
 
             OptimizeCore(batchSize, gradientClipValue);
@@ -272,11 +268,7 @@ namespace NeuralNetwork
 
         internal static void CheckClipValue(double gradientClipValue)
         {
-            // Written as a negated check so that NaN is rejected too
-            if (!(gradientClipValue >= 0.0))
-            {
-                throw new ArgumentOutOfRangeException(nameof(gradientClipValue), gradientClipValue, "Gradient clip value must not be negative (0 turns clipping off).");
-            }
+            Guard.NonNegative(gradientClipValue, nameof(gradientClipValue), "Gradient clip value must not be negative (0 turns clipping off).");
         }
 
         // Clears the accumulated gradients of this and all following layers without

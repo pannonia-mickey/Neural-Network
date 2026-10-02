@@ -22,7 +22,7 @@ namespace NeuralNetwork
     // estimates) has the same shape as the layer's parameters.
     public interface IOptimizer
     {
-        // Allocates the state for an (outputs x inputs) weight matrix and an (outputs x 1) bias
+        // Allocates the (zeroed) state for an (outputs x inputs) weight matrix and an (outputs x 1) bias
         void Init(int inputs, int outputs, double learningRate);
         // Clears the state (e.g. moment estimates), the learning rate is kept
         void Reset();
@@ -46,74 +46,99 @@ namespace NeuralNetwork
         public static IOptimizer Get(OptimizerType optimizerType, int inputs, int outputs, double? learningRate = null)
         {
             var rate = learningRate ?? GetDefaultLearningRate(optimizerType);
-            if (!(rate > 0.0) || double.IsInfinity(rate))
-            {
-                throw new ArgumentOutOfRangeException(nameof(learningRate), rate, "Learning rate must be a positive finite number.");
-            }
+            Guard.PositiveFinite(rate, nameof(learningRate), "Learning rate must be a positive finite number.");
 
-            IOptimizer optimizer = null;
-
-            switch (optimizerType)
+            IOptimizer optimizer = optimizerType switch
             {
-                case OptimizerType.SGD:
-                    optimizer = new SGD();
-                    break;
-                case OptimizerType.MOMENTUM:
-                    optimizer = new Momentum();
-                    break;
-                case OptimizerType.ADAGRAD:
-                    optimizer = new AdaGrad();
-                    break;
-                case OptimizerType.ADAM:
-                    optimizer = new Adam();
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(optimizerType), optimizerType, "Unknown optimizer type.");
-            }
+                OptimizerType.SGD => new SGD(),
+                OptimizerType.MOMENTUM => new Momentum(),
+                OptimizerType.ADAGRAD => new AdaGrad(),
+                OptimizerType.ADAM => new Adam(),
+                _ => throw new ArgumentOutOfRangeException(nameof(optimizerType), optimizerType, "Unknown optimizer type."),
+            };
 
             optimizer.Init(inputs, outputs, rate);
-            optimizer.Reset();
 
             return optimizer;
         }
     }
 
+    // Holds the learning rate and the state matrices of an optimizer. Every state slot has
+    // one matrix with the shape of the weights and one with the shape of the bias (e.g. Adam
+    // has two slots, m and v), so allocating, clearing and deep copying the state is done
+    // here once, and OneStep applies the same Update to the weights and to the bias.
     internal abstract class OptimizerBase : IOptimizer
     {
         protected double _learningRate;
+        private readonly int _stateSlots;
+        private Matrix[] _weightState;
+        private Matrix[] _biasState;
 
         internal double LearningRate { get { return _learningRate; } }
 
-        public virtual void Init(int inputs, int outputs, double learningRate)
+        protected OptimizerBase(int stateSlots)
         {
-            _learningRate = learningRate;
+            _stateSlots = stateSlots;
         }
 
-        public abstract void Reset();
-
-        public abstract void OneStep(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias);
-
-        // Copies the scalar fields, derived classes deep copy their matrices
-        public virtual IOptimizer Clone()
+        public void Init(int inputs, int outputs, double learningRate)
         {
-            return (IOptimizer)MemberwiseClone();
+            _learningRate = learningRate;
+            _weightState = CreateState(outputs, inputs);
+            _biasState = CreateState(outputs, 1);
+            Reset();
+        }
+
+        private Matrix[] CreateState(int rows, int columns)
+        {
+            var state = new Matrix[_stateSlots];
+            for (int i = 0; i < state.Length; i++)
+            {
+                state[i] = Matrix.Create(rows, columns);
+            }
+            return state;
+        }
+
+        public virtual void Reset()
+        {
+            foreach (var matrix in _weightState)
+            {
+                matrix.Clear();
+            }
+            foreach (var matrix in _biasState)
+            {
+                matrix.Clear();
+            }
+        }
+
+        public virtual void OneStep(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
+        {
+            Update(weights.Data, dWeights.Data, _weightState);
+            Update(bias.Data, dBias.Data, _biasState);
+        }
+
+        // Updates one parameter w in place with its gradient g. state holds the slots that
+        // belong to this parameter, with the same shape as w.
+        protected abstract void Update(double[] w, double[] g, Matrix[] state);
+
+        // Copies the scalar fields and deep copies the state
+        public IOptimizer Clone()
+        {
+            var clone = (OptimizerBase)MemberwiseClone();
+            clone._weightState = Array.ConvertAll(_weightState, m => m.Clone());
+            clone._biasState = Array.ConvertAll(_biasState, m => m.Clone());
+            return clone;
         }
     }
 
     internal class SGD : OptimizerBase
     {
-        public override void Reset()
-        {            
-        }
-
-        public override void OneStep(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
+        public SGD() : base(stateSlots: 0)
         {
-            Update(weights.Data, dWeights.Data);
-            Update(bias.Data, dBias.Data);
         }
 
         // In place, same arithmetic as w -= learningRate * g
-        private void Update(double[] w, double[] g)
+        protected override void Update(double[] w, double[] g, Matrix[] state)
         {
             for (int i = 0; i < w.Length; i++)
             {
@@ -128,41 +153,15 @@ namespace NeuralNetwork
     {
         const double MOMENTUM = 0.912;
 
-        // The previous update steps (velocities), not the previous gradients
-        private Matrix _prevdWeight;
-        private Matrix _prevdBias;
-
-        public override void Init(int inputs, int outputs, double learningRate)
+        // The only state slot holds the previous update steps (velocities), not the previous gradients
+        public Momentum() : base(stateSlots: 1)
         {
-            _prevdWeight = Matrix.Create(outputs, inputs);
-            _prevdBias = Matrix.Create(outputs, 1);
-
-            base.Init(inputs, outputs, learningRate);
-        }
-
-        public override void Reset()
-        {
-            _prevdWeight.Initialize(Initializer.Zero);
-            _prevdBias.Initialize(Initializer.Zero);
-        }
-
-        public override IOptimizer Clone()
-        {
-            var clone = (Momentum)base.Clone();
-            clone._prevdWeight = _prevdWeight.Clone();
-            clone._prevdBias = _prevdBias.Clone();
-            return clone;
-        }
-
-        public override void OneStep(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
-        {
-            Update(weights.Data, _prevdWeight.Data, dWeights.Data);
-            Update(bias.Data, _prevdBias.Data, dBias.Data);
         }
 
         // In place, same arithmetic as v = MOMENTUM * v + learningRate * g; w -= v
-        private void Update(double[] w, double[] v, double[] g)
+        protected override void Update(double[] w, double[] g, Matrix[] state)
         {
+            var v = state[0].Data;
             for (int i = 0; i < w.Length; i++)
             {
                 v[i] = v[i] * MOMENTUM + g[i] * _learningRate;
@@ -179,41 +178,15 @@ namespace NeuralNetwork
     {
         const double EPSILON = 1e-8; // Avoids division by zero
 
-        // Sums of the squared gradients
-        private Matrix _mW;
-        private Matrix _mB;
-
-        public override void Init(int inputs, int outputs, double learningRate)
+        // The only state slot holds the sums of the squared gradients
+        public AdaGrad() : base(stateSlots: 1)
         {
-            _mW = Matrix.Create(outputs, inputs);
-            _mB = Matrix.Create(outputs, 1);
-
-            base.Init(inputs, outputs, learningRate);
-        }
-
-        public override void Reset()
-        {
-            _mW.Initialize(Initializer.Zero);
-            _mB.Initialize(Initializer.Zero);
-        }
-
-        public override IOptimizer Clone()
-        {
-            var clone = (AdaGrad)base.Clone();
-            clone._mW = _mW.Clone();
-            clone._mB = _mB.Clone();
-            return clone;
-        }
-
-        public override void OneStep(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
-        {
-            Update(weights.Data, _mW.Data, dWeights.Data);
-            Update(bias.Data, _mB.Data, dBias.Data);
         }
 
         // In place, same arithmetic as acc += g * g; w -= learningRate * g / (sqrt(acc) + EPSILON)
-        private void Update(double[] w, double[] acc, double[] g)
+        protected override void Update(double[] w, double[] g, Matrix[] state)
         {
+            var acc = state[0].Data;
             for (int i = 0; i < w.Length; i++)
             {
                 acc[i] += g[i] * g[i];
@@ -238,41 +211,20 @@ namespace NeuralNetwork
 
         private double _beta1Power; // BETA1^t, used only for bias correction
         private double _beta2Power; // BETA2^t, used only for bias correction
-        // First (m: mean) and second (v: uncentered variance) moment estimates of the gradients
-        private Matrix _mW;
-        private Matrix _vW;
-        private Matrix _mB;
-        private Matrix _vB;
+        private double _alpha;      // Step size of the current OneStep
 
-        public override void Init(int inputs, int outputs, double learningRate)
+        // State slots: the first (m: mean) and second (v: uncentered variance) moment
+        // estimates of the gradients
+        public Adam() : base(stateSlots: 2)
         {
-            _mW = Matrix.Create(outputs, inputs);
-            _vW = Matrix.Create(outputs, inputs);
-            _mB = Matrix.Create(outputs, 1);
-            _vB = Matrix.Create(outputs, 1);
-
-            base.Init(inputs, outputs, learningRate);
         }
 
         public override void Reset()
         {
-            _mW.Initialize(Initializer.Zero);
-            _vW.Initialize(Initializer.Zero);
-            _mB.Initialize(Initializer.Zero);
-            _vB.Initialize(Initializer.Zero);
+            base.Reset();
 
             _beta1Power = 1.0;
             _beta2Power = 1.0;
-        }
-
-        public override IOptimizer Clone()
-        {
-            var clone = (Adam)base.Clone();
-            clone._mW = _mW.Clone();
-            clone._vW = _vW.Clone();
-            clone._mB = _mB.Clone();
-            clone._vB = _vB.Clone();
-            return clone;
         }
 
         public override void OneStep(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
@@ -281,22 +233,23 @@ namespace NeuralNetwork
             _beta2Power *= BETA2;
 
             // Bias correction folded into the step size (Kingma & Ba, 2014, Section 2)
-            var alpha = (_learningRate * Math.Sqrt(1.0 - _beta2Power)) / (1.0 - _beta1Power);
+            _alpha = (_learningRate * Math.Sqrt(1.0 - _beta2Power)) / (1.0 - _beta1Power);
 
-            Update(weights.Data, _mW.Data, _vW.Data, dWeights.Data, alpha);
-            Update(bias.Data, _mB.Data, _vB.Data, dBias.Data, alpha);
+            base.OneStep(ref weights, ref bias, dWeights, dBias);
         }
 
         // In place. The moment estimates decay with the constant beta factors:
         // m = BETA1 * m + (1 - BETA1) * g; v = BETA2 * v + (1 - BETA2) * g * g;
         // w -= alpha * m / (sqrt(v) + EPSILON)
-        private static void Update(double[] w, double[] m, double[] v, double[] g, double alpha)
+        protected override void Update(double[] w, double[] g, Matrix[] state)
         {
+            var m = state[0].Data;
+            var v = state[1].Data;
             for (int i = 0; i < w.Length; i++)
             {
                 m[i] = m[i] * BETA1 + g[i] * (1.0 - BETA1);
                 v[i] = v[i] * BETA2 + g[i] * (1.0 - BETA2) * g[i];
-                w[i] -= m[i] * alpha / (Math.Sqrt(v[i]) + EPSILON);
+                w[i] -= m[i] * _alpha / (Math.Sqrt(v[i]) + EPSILON);
             }
         }
     }
