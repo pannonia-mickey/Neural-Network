@@ -9,8 +9,8 @@ namespace NeuralNetwork
         static void Main(string[] args)
         {            
             NeuralNetwork neuralNetwork = new NeuralNetwork(
-                new Layer(2, ActivationType.RELU, 4)
-                 .AddLayer(ActivationType.RELU, 8)
+                new Layer(2, ActivationType.LEAKY_RELU, 4)
+                 .AddLayer(ActivationType.LEAKY_RELU, 8)
                  .AddLayer(ActivationType.SOFTMAX, 2),
                 LossType.MULTICLASS_CROSS_ENTROPY,
                 OptimizerType.ADAM

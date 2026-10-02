@@ -74,7 +74,8 @@ namespace NeuralNetwork
             {
                 next = _next.Clone();
             }
-            return new Layer(_weights.Clone(), _bias.Clone(), _activation, _optimizer, next);
+            // The activation is stateless and can be shared, the optimizer state cannot
+            return new Layer(_weights.Clone(), _bias.Clone(), _activation, _optimizer.Clone(), next);
         }
 
         private void Initialize()
@@ -108,37 +109,55 @@ namespace NeuralNetwork
             }
         }
 
+        // dropout is the probability of dropping a node (0 <= dropout < 1)
         public Matrix Forward(Matrix inputs, double dropout = 0.0)
         {
+            if (dropout < 0.0 || dropout >= 1.0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(dropout), dropout, "Dropout must be in the range [0, 1).");
+            }
+
             _inputCache = inputs;
             _outputCache = _activation.Function(Matrix.Dot(_weights, inputs) + _bias);
 
             if (_next != null)
             {
-                // Dropout some nodes only if the layer is not the output layer
+                // Dropout some nodes only if the layer is not the output layer.
+                // The output cache keeps the unmasked activations for the gradient.
+
+                Matrix outputs = _outputCache;
 
                 if (dropout > 0.0)
                 {
+                    // Inverted dropout: kept nodes are scaled so the expected output is unchanged
                     _dropoutMask = Matrix.Create(NumberOfOutputs, 1);
-                    _dropoutMask.Initialize(() => RandomGen.NextDouble() > dropout ? 0.0 : (1.0 / dropout));
-                    _outputCache *= _dropoutMask;
+                    _dropoutMask.Initialize(() => RandomGen.NextDouble() < dropout ? 0.0 : (1.0 / (1.0 - dropout)));
+                    outputs = _outputCache * _dropoutMask;
                 }
                 else
                 {
                     _dropoutMask = null;
                 }
 
-                return _next.Forward(_outputCache, dropout);
+                return _next.Forward(outputs, dropout);
             }
 
             return _outputCache;
         }
 
-        public Matrix Backpropagate(Matrix outputError)
+        internal IActivation OutputActivation
+        {
+            get { return _next != null ? _next.OutputActivation : _activation; }
+        }
+
+        // If outputErrorIsPreActivation is true, the error passed to the output layer is
+        // already dL/dz (e.g. the fused softmax + cross-entropy gradient), so the output
+        // layer skips its activation derivative.
+        public Matrix Backpropagate(Matrix outputError, bool outputErrorIsPreActivation = false)
         {
             if (_next != null)
             {
-                outputError = _next.Backpropagate(outputError);
+                outputError = _next.Backpropagate(outputError, outputErrorIsPreActivation);
 
                 if (_dropoutMask != null)
                 {
@@ -146,7 +165,9 @@ namespace NeuralNetwork
                 }
             }
 
-            Matrix deltas = outputError * _activation.Gradient(_outputCache);
+            Matrix deltas = (_next == null && outputErrorIsPreActivation)
+                ? outputError
+                : _activation.Backward(_outputCache, outputError);
             
             _dWeights += Matrix.Dot(deltas, _inputCache.Transpose());
             _dBias    += deltas;

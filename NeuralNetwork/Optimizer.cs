@@ -15,6 +15,8 @@ namespace NeuralNetwork
         void Init(int inputs, int outputs, double learningRate);
         void Reset();
         void OneStep(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias);
+        // Deep copy including the optimizer state (e.g. moment estimates)
+        IOptimizer Clone();
     }
 
     public class OptimizerFactory
@@ -60,6 +62,12 @@ namespace NeuralNetwork
         public abstract void Reset();
 
         public abstract void OneStep(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias);
+
+        // Copies the scalar fields, derived classes deep copy their matrices
+        public virtual IOptimizer Clone()
+        {
+            return (IOptimizer)MemberwiseClone();
+        }
     }
 
     internal class SGD : OptimizerBase
@@ -96,6 +104,14 @@ namespace NeuralNetwork
             _prevdBias.Initialize(Initializer.Zero);
         }
 
+        public override IOptimizer Clone()
+        {
+            var clone = (Momentum)base.Clone();
+            clone._prevdWeight = _prevdWeight.Clone();
+            clone._prevdBias = _prevdBias.Clone();
+            return clone;
+        }
+
         public override void OneStep(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
         {
             _prevdWeight = MOMENTUM * _prevdWeight + _learningRate * dWeights;
@@ -125,6 +141,14 @@ namespace NeuralNetwork
         {
             _mW.Initialize(Initializer.Zero);
             _mB.Initialize(Initializer.Zero);
+        }
+
+        public override IOptimizer Clone()
+        {
+            var clone = (AdaGrad)base.Clone();
+            clone._mW = _mW.Clone();
+            clone._mB = _mB.Clone();
+            return clone;
         }
 
         public override void OneStep(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
@@ -159,8 +183,8 @@ namespace NeuralNetwork
         const double BETA2 = 0.999; // The beta2 factor for the second moment vector
         const double EPSILON = 1e-8;
 
-        private double _beta1;
-        private double _beta2;
+        private double _beta1Power; // BETA1^t, used only for bias correction
+        private double _beta2Power; // BETA2^t, used only for bias correction
         private Matrix _mW;
         private Matrix _vW;
         private Matrix _mB;
@@ -183,24 +207,36 @@ namespace NeuralNetwork
             _mB.Initialize(Initializer.Zero);
             _vB.Initialize(Initializer.Zero);
 
-            _beta1 = BETA1;
-            _beta2 = BETA2;
+            _beta1Power = 1.0;
+            _beta2Power = 1.0;
+        }
+
+        public override IOptimizer Clone()
+        {
+            var clone = (Adam)base.Clone();
+            clone._mW = _mW.Clone();
+            clone._vW = _vW.Clone();
+            clone._mB = _mB.Clone();
+            clone._vB = _vB.Clone();
+            return clone;
         }
 
         public override void OneStep(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
         {
-            var alpha = (_learningRate * Math.Sqrt(1.0 - _beta2)) / (1.0 - _beta1);
+            _beta1Power *= BETA1;
+            _beta2Power *= BETA2;
 
-            _beta1 *= BETA1;
-            _beta2 *= BETA2;
+            // Bias correction folded into the step size (Kingma & Ba, 2014, Section 2)
+            var alpha = (_learningRate * Math.Sqrt(1.0 - _beta2Power)) / (1.0 - _beta1Power);
 
-            _mW = _beta1 * _mW + (1.0 - _beta1) * dWeights;
-            _vW = _beta2 * _vW + (1.0 - _beta2) * dWeights * dWeights;
+            // The moment estimates decay with the constant beta factors
+            _mW = BETA1 * _mW + (1.0 - BETA1) * dWeights;
+            _vW = BETA2 * _vW + (1.0 - BETA2) * dWeights * dWeights;
 
             weights -= alpha * _mW / (_vW.Loop(x => Math.Sqrt(x)) + EPSILON);
 
-            _mB = _beta1 * _mB + (1.0 - _beta1) * dBias;
-            _vB = _beta2 * _vB + (1.0 - _beta2) * dBias * dBias;
+            _mB = BETA1 * _mB + (1.0 - BETA1) * dBias;
+            _vB = BETA2 * _vB + (1.0 - BETA2) * dBias * dBias;
 
             bias -= alpha * _mB / (_vB.Loop(x => Math.Sqrt(x)) + EPSILON);
         }

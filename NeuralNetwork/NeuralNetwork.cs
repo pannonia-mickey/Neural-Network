@@ -19,18 +19,32 @@ namespace NeuralNetwork
         private Layer _layer;
         [NonSerialized]
         private ILossFunction _lossFunction;
+        [NonSerialized]
+        private bool _fusedOutputGradient;
 
         public NeuralNetwork(Layer layer, LossType lossType, OptimizerType optimizerType)
         {
             _layer = layer;
             _layer.SetOptimizer(optimizerType);
             _lossFunction = LossFunctionFactory.Get(lossType);
+            _fusedOutputGradient = HasFusedOutputGradient(_layer, _lossFunction);
         }
 
         private NeuralNetwork(Layer layer, ILossFunction lossFunction)
         {
             _layer = layer;
             _lossFunction = lossFunction;
+            _fusedOutputGradient = HasFusedOutputGradient(_layer, _lossFunction);
+        }
+
+        // For softmax + multiclass cross-entropy (one-hot targets) and sigmoid + binary
+        // cross-entropy the gradient with respect to the pre-activation simplifies to aL - y,
+        // which is exact and numerically stable even when the output saturates.
+        private static bool HasFusedOutputGradient(Layer layer, ILossFunction lossFunction)
+        {
+            var outputActivation = layer.OutputActivation;
+            return (outputActivation is SoftmaxActivation && lossFunction is MulticlassCrossEntropy) ||
+                   (outputActivation is SigmoidActivation && lossFunction is BinaryCrossEntropy);
         }
 
         public NeuralNetwork Clone()
@@ -45,33 +59,74 @@ namespace NeuralNetwork
             return outputs.ConvertToArray();
         }
 
-        public double Train(List<(double[] input, double[] target)> batch, int epochs, double dropout = 0.0)
+        // Clears the optimizer state (e.g. Adam moments). Train() keeps the state between
+        // calls, so training can be continued with further Train() calls.
+        public void ResetOptimizer()
         {
+            _layer.ResetOptimizer();
+        }
+
+        // batchSize: number of samples per parameter update; 0 means the whole training set
+        // (full-batch gradient descent). Mini-batches are drawn from a reshuffled order every epoch.
+        public double Train(List<(double[] input, double[] target)> trainingData, int epochs, double dropout = 0.0, int batchSize = 0)
+        {
+            if (batchSize < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(batchSize), batchSize, "Batch size must not be negative.");
+            }
+
+            if (batchSize == 0 || batchSize > trainingData.Count)
+            {
+                batchSize = trainingData.Count;
+            }
+
             double cost = 0.0;
             double? prevCost = null;
 
-            _layer.ResetOptimizer();
+            var order = new int[trainingData.Count];
+            for (var i = 0; i < order.Length; i++)
+            {
+                order[i] = i;
+            }
 
             for (var epoch = 0; epoch < epochs; epoch++)
             {
                 cost = 0.0;
 
-                foreach (var (input, target) in batch)
+                if (batchSize < trainingData.Count)
                 {
-                    var inputs = Matrix.ConvertToMatrix(input);
-                    var output = _layer.Forward(inputs, dropout).ConvertToArray();
-
-                    cost += _lossFunction.Function(output, target);
-                    Debug.Assert(double.IsNaN(cost) == false, "Cost function has returned a NaN result.");
-
-                    // The partial derivate of the error with respect to actual output
-                    Matrix dError = _lossFunction.Gradient(Matrix.ConvertToMatrix(output), Matrix.ConvertToMatrix(target));
-                    _layer.Backpropagate(dError);
+                    Shuffle(order);
                 }
 
-                cost /= batch.Count;
+                for (var batchStart = 0; batchStart < order.Length; batchStart += batchSize)
+                {
+                    var batchEnd = Math.Min(batchStart + batchSize, order.Length);
 
-                _layer.Optimize(batch.Count);
+                    for (var i = batchStart; i < batchEnd; i++)
+                    {
+                        var (input, target) = trainingData[order[i]];
+
+                        var inputs = Matrix.ConvertToMatrix(input);
+                        var output = _layer.Forward(inputs, dropout).ConvertToArray();
+
+                        cost += _lossFunction.Function(output, target);
+                        Debug.Assert(double.IsNaN(cost) == false, "Cost function has returned a NaN result.");
+
+                        // The partial derivate of the error with respect to actual output,
+                        // or with respect to the output pre-activation if the gradient is fused
+                        Matrix outputs = Matrix.ConvertToMatrix(output);
+                        Matrix targets = Matrix.ConvertToMatrix(target);
+                        Matrix dError = _fusedOutputGradient
+                            ? outputs - targets
+                            : _lossFunction.Gradient(outputs, targets);
+                        _layer.Backpropagate(dError, _fusedOutputGradient);
+                    }
+
+                    // The last mini-batch can be smaller than batchSize
+                    _layer.Optimize(batchEnd - batchStart);
+                }
+
+                cost /= trainingData.Count;
 
                 // Check whether the cost is converging
                 if (prevCost != null)
@@ -89,6 +144,16 @@ namespace NeuralNetwork
             }
 
             return cost;
+        }
+
+        // Fisher-Yates shuffle
+        private static void Shuffle(int[] array)
+        {
+            for (var i = array.Length - 1; i > 0; i--)
+            {
+                var j = (int)(RandomGen.NextDouble() * (i + 1));
+                (array[i], array[j]) = (array[j], array[i]);
+            }
         }
     }
 }

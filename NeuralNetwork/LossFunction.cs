@@ -41,6 +41,14 @@ namespace NeuralNetwork
 
     public abstract class LossFunctionBase : ILossFunction
     {
+        // Keeps the output away from 0 and 1 to avoid Log(0) and division by zero
+        protected const double EPSILON = 1e-15;
+
+        protected static double Clip(double value)
+        {
+            return Math.Clamp(value, EPSILON, 1.0 - EPSILON);
+        }
+
         public abstract double Function(double[] output, double[] target);
         public abstract Matrix Gradient(Matrix output, Matrix target);
 
@@ -89,12 +97,12 @@ namespace NeuralNetwork
     {
         public override double Function(double[] output, double[] target)
         {
-            return CalculateCost(output, target, (aL, y) => y * Math.Log(aL) + (1.0 - y) * Math.Log(1.0 - aL));
+            return CalculateCost(output, target, (aL, y) => -(y * Math.Log(Clip(aL)) + (1.0 - y) * Math.Log(1.0 - Clip(aL))));
         }
 
         public override Matrix Gradient(Matrix output, Matrix target)
         {
-            return GetLossGradient(output, target, (aL, y) => -((y / aL) - ((1.0 - y) / (1.0 - aL))));
+            return GetLossGradient(output, target, (aL, y) => -((y / Clip(aL)) - ((1.0 - y) / (1.0 - Clip(aL)))));
         }
     }
 
@@ -102,12 +110,13 @@ namespace NeuralNetwork
     {
         public override double Function(double[] output, double[] target)
         {
-            return CalculateCost(output, target, (aL, y) => -(y * Math.Log(aL)));
+            return CalculateCost(output, target, (aL, y) => -(y * Math.Log(Clip(aL))));
         }
 
+        // dL/da. With a softmax output layer the network uses the fused dL/dz = aL - y instead.
         public override Matrix Gradient(Matrix output, Matrix target)
         {
-            return GetLossGradient(output, target, (aL, y) => aL - y);
+            return GetLossGradient(output, target, (aL, y) => -(y / Clip(aL)));
         }
     }
 }

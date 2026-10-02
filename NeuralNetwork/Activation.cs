@@ -18,6 +18,14 @@ namespace NeuralNetwork
     {
         Matrix Function(Matrix matrix);
         Matrix Gradient(Matrix matrix);
+
+        // Maps the error with respect to the activation output (dL/da) to the error
+        // with respect to the pre-activation (dL/dz). Element-wise activations only
+        // need their derivative, activations with a full Jacobian override this.
+        Matrix Backward(Matrix output, Matrix outputError)
+        {
+            return outputError * Gradient(output);
+        }
     }
 
     public class ActivationFactory
@@ -81,9 +89,17 @@ namespace NeuralNetwork
             return newMatrix.Loop(z => z / sumValue);
         }
 
+        // Diagonal of the Jacobian only, Backward uses the full Jacobian
         public Matrix Gradient(Matrix matrix)
         {
             return matrix.Loop(z => z * (1.0 - z));
+        }
+
+        public Matrix Backward(Matrix output, Matrix outputError)
+        {
+            // dL/dz_i = a_i * (dL/da_i - sum_j(dL/da_j * a_j))
+            var weightedSum = (outputError * output).Sum();
+            return output * (outputError - weightedSum);
         }
     }
 
