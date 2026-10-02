@@ -8,6 +8,8 @@ namespace NeuralNetwork
     // training data, so the loss defines what "good" means. It must be differentiable,
     // because backpropagation starts from its gradient dL/da.
     // - MSE: regression (predicting real values), pairs with a linear output layer.
+    // - Huber: regression that is robust to outliers, quadratic like MSE for small errors
+    //   but linear for large ones, also pairs with a linear output layer.
     // - Binary cross-entropy: one or more independent yes/no outputs, targets 0 or 1,
     //   pairs with a sigmoid output layer.
     // - Multiclass (categorical) cross-entropy: exactly one correct class out of several,
@@ -16,11 +18,13 @@ namespace NeuralNetwork
     // Cross-entropy is the negative log-likelihood of the targets under the probabilities
     // predicted by the network, so minimizing it is maximum likelihood estimation. It
     // penalizes confident wrong predictions very strongly (-log(a) -> infinity as a -> 0).
+    // New values go at the end, so the numeric values of the existing ones never change
     public enum LossType
     {
-        MSE, 
-        BINARY_CROSS_ENTROPY, 
-        MULTICLASS_CROSS_ENTROPY
+        MSE,
+        BINARY_CROSS_ENTROPY,
+        MULTICLASS_CROSS_ENTROPY,
+        HUBER
     };
 
     public interface ILossFunction
@@ -41,6 +45,9 @@ namespace NeuralNetwork
             {
                 case LossType.MSE:
                     lossFunction = new MSE();
+                    break;
+                case LossType.HUBER:
+                    lossFunction = new Huber();
                     break;
                 case LossType.BINARY_CROSS_ENTROPY:
                     lossFunction = new BinaryCrossEntropy();
@@ -109,6 +116,27 @@ namespace NeuralNetwork
         public override Matrix Gradient(Matrix output, Matrix target)
         {
             return GetLossGradient(output, target, (aL, y) => aL - y);
+        }
+    }
+
+    // Quadratic like MSE for small errors, linear for large ones (|aL - y| > DELTA), so
+    // outliers (e.g. noisy Q-value targets) get a bounded gradient of at most DELTA.
+    internal class Huber : LossFunctionBase
+    {
+        const double DELTA = 1.0;
+
+        public override double Function(double[] output, double[] target)
+        {
+            return CalculateCost(output, target, (aL, y) =>
+            {
+                double e = Math.Abs(aL - y);
+                return e <= DELTA ? 0.5 * e * e : DELTA * (e - 0.5 * DELTA);
+            });
+        }
+
+        public override Matrix Gradient(Matrix output, Matrix target)
+        {
+            return GetLossGradient(output, target, (aL, y) => Math.Clamp(aL - y, -DELTA, DELTA));
         }
     }
 

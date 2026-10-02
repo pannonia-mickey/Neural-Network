@@ -34,7 +34,21 @@ namespace NeuralNetwork
 
     internal static class NetworkSerializer
     {
-        const int FORMAT_VERSION = 1;
+        // Version history:
+        // 1: the original format
+        // 2: adds the HUBER loss
+        // A model is written with the oldest version that can represent it, so builds that
+        // only know version 1 can still read every network that does not use the new
+        // features, and reject the others with "Unsupported format version" instead of a
+        // confusing parse error. Reading accepts every version up to FORMAT_VERSION.
+        const int FORMAT_VERSION = 2;
+        const int MIN_FORMAT_VERSION = 1;
+
+        // The oldest format version that can represent the model
+        private static int RequiredVersion(LossType loss)
+        {
+            return loss == LossType.HUBER ? 2 : 1;
+        }
 
         private static readonly JsonSerializerOptions Options = new JsonSerializerOptions
         {
@@ -49,7 +63,7 @@ namespace NeuralNetwork
         {
             var model = new NetworkModel
             {
-                FormatVersion = FORMAT_VERSION,
+                FormatVersion = RequiredVersion(network.LossType),
                 Loss = network.LossType,
                 Optimizer = network.OptimizerType,
                 LearningRate = network.LearningRate,
@@ -116,9 +130,13 @@ namespace NeuralNetwork
             {
                 throw new InvalidDataException("The neural network JSON is empty.");
             }
-            if (model.FormatVersion != FORMAT_VERSION)
+            if (model.FormatVersion < MIN_FORMAT_VERSION || model.FormatVersion > FORMAT_VERSION)
             {
-                throw new InvalidDataException($"Unsupported format version {model.FormatVersion}, expected {FORMAT_VERSION}.");
+                throw new InvalidDataException($"Unsupported format version {model.FormatVersion}, expected {MIN_FORMAT_VERSION} to {FORMAT_VERSION}.");
+            }
+            if (model.FormatVersion < RequiredVersion(model.Loss))
+            {
+                throw new InvalidDataException($"Loss {model.Loss} needs format version {RequiredVersion(model.Loss)}, the file has version {model.FormatVersion}.");
             }
             if (model.Layers == null || model.Layers.Count == 0)
             {
