@@ -54,6 +54,8 @@ namespace NeuralNetwork
                 case OptimizerType.ADAM:
                     optimizer = new Adam();
                     break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(optimizerType), optimizerType, "Unknown optimizer type.");
             }
 
             optimizer.Init(inputs, outputs, rate);

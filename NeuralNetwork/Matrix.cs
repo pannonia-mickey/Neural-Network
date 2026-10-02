@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Diagnostics;
 using System.Threading.Tasks;
 
 namespace NeuralNetwork
@@ -93,10 +92,20 @@ namespace NeuralNetwork
             return this;
         }
 
+        private static void CheckSameSize(Matrix a, Matrix b)
+        {
+            if (a.Rows != b.Rows || a.Columns != b.Columns)
+            {
+                throw new ArgumentException($"Matrix sizes do not match: {a.Rows}x{a.Columns} and {b.Rows}x{b.Columns}.");
+            }
+        }
+
         /* Addition */
 
         public static Matrix operator +(Matrix a, Matrix b)
         {
+            CheckSameSize(a, b);
+
             double[,] m = new double[a.Rows, a.Columns];
 
             for (int x = 0; x < a.Rows; x++)
@@ -144,6 +153,8 @@ namespace NeuralNetwork
 
         public static Matrix operator -(Matrix a, Matrix b)
         {
+            CheckSameSize(a, b);
+
             double[,] m = new double[a.Rows, a.Columns];
 
             for (int x = 0; x < a.Rows; x++)
@@ -191,7 +202,7 @@ namespace NeuralNetwork
 
         public static Matrix operator *(Matrix a, Matrix b)
         {
-            Debug.Assert(a.Rows == b.Rows && a.Columns == b.Columns);
+            CheckSameSize(a, b);
                 
             double[,] m = new double[a.Rows, b.Columns];
 
@@ -214,7 +225,10 @@ namespace NeuralNetwork
         {
             double[,] m = new double[a.Rows, b.Columns];
 
-            Debug.Assert(a.Columns == b.Rows);
+            if (a.Columns != b.Rows)
+            {
+                throw new ArgumentException($"Matrix sizes do not match for the dot product: {a.Rows}x{a.Columns} and {b.Rows}x{b.Columns}.");
+            }
 
             int length = a.Columns;
 
@@ -270,7 +284,7 @@ namespace NeuralNetwork
 
         public static Matrix operator /(Matrix a, Matrix b)
         {
-            Debug.Assert(a.Rows == b.Rows && a.Columns == b.Columns);
+            CheckSameSize(a, b);
 
             double[,] m = new double[a.Rows, b.Columns];
 

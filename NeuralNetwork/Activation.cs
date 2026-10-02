@@ -61,6 +61,8 @@ namespace NeuralNetwork
                 case ActivationType.SOFTMAX:
                     activation = new SoftmaxActivation();
                     break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(activationType), activationType, "Unknown activation type.");
             }
 
             return activation;

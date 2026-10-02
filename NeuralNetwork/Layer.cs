@@ -31,6 +31,15 @@ namespace NeuralNetwork
 
         public Layer(int numberOfInputs, ActivationType activationType, int numberOfOutputs)
         {
+            if (numberOfInputs <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(numberOfInputs), numberOfInputs, "Number of inputs must be positive.");
+            }
+            if (numberOfOutputs <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(numberOfOutputs), numberOfOutputs, "Number of outputs must be positive.");
+            }
+
             _weights = Matrix.Create(numberOfOutputs, numberOfInputs);
             _bias = Matrix.Create(numberOfOutputs, 1);
             _activation = ActivationFactory.Get(activationType);
@@ -151,6 +160,12 @@ namespace NeuralNetwork
         internal IActivation OutputActivation
         {
             get { return _next != null ? _next.OutputActivation : _activation; }
+        }
+
+        // Number of outputs of the last layer
+        internal int NetworkOutputs
+        {
+            get { return _next != null ? _next.NetworkOutputs : NumberOfOutputs; }
         }
 
         // If outputErrorIsPreActivation is true, the error passed to the output layer is

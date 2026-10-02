@@ -33,6 +33,8 @@ namespace NeuralNetwork
                 case LossType.MULTICLASS_CROSS_ENTROPY:
                     lossFunction = new MulticlassCrossEntropy();
                     break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(lossType), lossType, "Unknown loss type.");
             }
 
             return lossFunction;

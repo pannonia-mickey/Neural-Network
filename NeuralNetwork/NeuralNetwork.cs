@@ -56,6 +56,8 @@ namespace NeuralNetwork
 
         public double[] Forward(double[] inputArray)
         {
+            CheckLength(inputArray, _layer.NumberOfInputs, nameof(inputArray));
+
             var inputs = Matrix.ConvertToMatrix(inputArray);
             var outputs = _layer.Forward(inputs);
             return outputs.ConvertToArray();
@@ -72,9 +74,26 @@ namespace NeuralNetwork
         // (full-batch gradient descent). Mini-batches are drawn from a reshuffled order every epoch.
         public double Train(List<(double[] input, double[] target)> trainingData, int epochs, double dropout = 0.0, int batchSize = 0)
         {
+            if (trainingData == null)
+            {
+                throw new ArgumentNullException(nameof(trainingData));
+            }
+            if (trainingData.Count == 0)
+            {
+                throw new ArgumentException("Training data must not be empty.", nameof(trainingData));
+            }
+            if (epochs < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(epochs), epochs, "Number of epochs must not be negative.");
+            }
             if (batchSize < 0)
             {
                 throw new ArgumentOutOfRangeException(nameof(batchSize), batchSize, "Batch size must not be negative.");
+            }
+            for (var i = 0; i < trainingData.Count; i++)
+            {
+                CheckLength(trainingData[i].input, _layer.NumberOfInputs, $"{nameof(trainingData)}[{i}].input");
+                CheckLength(trainingData[i].target, _layer.NetworkOutputs, $"{nameof(trainingData)}[{i}].target");
             }
 
             if (batchSize == 0 || batchSize > trainingData.Count)
@@ -146,6 +165,18 @@ namespace NeuralNetwork
             }
 
             return cost;
+        }
+
+        private static void CheckLength(double[] array, int expectedLength, string name)
+        {
+            if (array == null)
+            {
+                throw new ArgumentNullException(name);
+            }
+            if (array.Length != expectedLength)
+            {
+                throw new ArgumentException($"Expected {expectedLength} values, got {array.Length}.", name);
+            }
         }
 
         // Fisher-Yates shuffle
