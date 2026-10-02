@@ -35,31 +35,28 @@ namespace NeuralNetwork
         Matrix Gradient(Matrix output, Matrix target);
     }
 
+    // A loss whose gradient with respect to the output PRE-activation simplifies when it is
+    // paired with a matching output activation (see NeuralNetwork.HasFusedOutputGradient).
+    internal interface IFusedOutputLoss
+    {
+        // True if FusedOutputGradient is exact for this output activation
+        bool CanFuseWith(IActivation outputActivation);
+        // dL/dz of the output layer, computed from the outputs aL and the targets y
+        Matrix FusedOutputGradient(Matrix outputs, Matrix targets);
+    }
+
     public class LossFunctionFactory
     {
         public static ILossFunction Get(LossType lossType)
         {
-            ILossFunction lossFunction = null;
-
-            switch (lossType)
+            return lossType switch
             {
-                case LossType.MSE:
-                    lossFunction = new MSE();
-                    break;
-                case LossType.HUBER:
-                    lossFunction = new Huber();
-                    break;
-                case LossType.BINARY_CROSS_ENTROPY:
-                    lossFunction = new BinaryCrossEntropy();
-                    break;
-                case LossType.MULTICLASS_CROSS_ENTROPY:
-                    lossFunction = new MulticlassCrossEntropy();
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(lossType), lossType, "Unknown loss type.");
-            }
-
-            return lossFunction;
+                LossType.MSE => new MSE(),
+                LossType.HUBER => new Huber(),
+                LossType.BINARY_CROSS_ENTROPY => new BinaryCrossEntropy(),
+                LossType.MULTICLASS_CROSS_ENTROPY => new MulticlassCrossEntropy(),
+                _ => throw new ArgumentOutOfRangeException(nameof(lossType), lossType, "Unknown loss type."),
+            };
         }
     }
 
@@ -140,7 +137,7 @@ namespace NeuralNetwork
         }
     }
 
-    internal class BinaryCrossEntropy : LossFunctionBase
+    internal class BinaryCrossEntropy : LossFunctionBase, IFusedOutputLoss
     {
         public override double Function(double[] output, double[] target)
         {
@@ -153,9 +150,20 @@ namespace NeuralNetwork
         {
             return GetLossGradient(output, target, (aL, y) => -((y / Clip(aL)) - ((1.0 - y) / (1.0 - Clip(aL)))));
         }
+
+        public bool CanFuseWith(IActivation outputActivation)
+        {
+            return outputActivation is SigmoidActivation;
+        }
+
+        // Sigmoid works per output, so aL - y is exact for any target
+        public Matrix FusedOutputGradient(Matrix outputs, Matrix targets)
+        {
+            return outputs - targets;
+        }
     }
 
-    internal class MulticlassCrossEntropy : LossFunctionBase
+    internal class MulticlassCrossEntropy : LossFunctionBase, IFusedOutputLoss
     {
         // With a one-hot target only the correct class contributes: L = -log(a_correct)
         public override double Function(double[] output, double[] target)
@@ -168,6 +176,20 @@ namespace NeuralNetwork
         public override Matrix Gradient(Matrix output, Matrix target)
         {
             return GetLossGradient(output, target, (aL, y) => -(y / Clip(aL)));
+        }
+
+        public bool CanFuseWith(IActivation outputActivation)
+        {
+            return outputActivation is SoftmaxActivation;
+        }
+
+        // Background: for softmax, da_i/dz_j = a_i * (delta_ij - a_j), and with
+        // dL/da_i = -y_i / a_i the chain rule gives dL/dz_j = a_j * sum(y) - y_j. For a target
+        // that sums to 1 (one-hot or a probability distribution) this is the familiar aL - y,
+        // but multi-hot, all-zero or unnormalized targets need the sum(y) factor.
+        public Matrix FusedOutputGradient(Matrix outputs, Matrix targets)
+        {
+            return outputs * targets.Sum() - targets;
         }
     }
 }

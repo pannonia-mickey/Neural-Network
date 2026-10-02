@@ -1,7 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 
 namespace NeuralNetwork
 {
@@ -22,8 +21,8 @@ namespace NeuralNetwork
         const double TOLERANCE = 1e-8;
 
         private readonly Layer _layer; // First layer of the linked layer chain
-        // True if the output layer receives dL/dz = aL - y instead of dL/da (see HasFusedOutputGradient)
-        private readonly bool _fusedOutputGradient;
+        // Non-null if the output layer receives the fused dL/dz instead of dL/da (see HasFusedOutputGradient)
+        private readonly IFusedOutputLoss _fusedOutputLoss;
         private readonly LossType _lossType;
         private readonly ILossFunction _lossFunction;
         private readonly OptimizerType _optimizerType;
@@ -54,37 +53,27 @@ namespace NeuralNetwork
             _lossFunction = LossFunctionFactory.Get(lossType);
             _optimizerType = optimizerType;
             _learningRate = learningRate;
-            _fusedOutputGradient = HasFusedOutputGradient(_layer, _lossFunction);
+            _fusedOutputLoss = HasFusedOutputGradient(_layer, _lossFunction) ? (IFusedOutputLoss)_lossFunction : null;
         }
 
         // For softmax + multiclass cross-entropy and sigmoid + binary cross-entropy the
         // gradient with respect to the pre-activation simplifies to aL - y (for softmax with
-        // a target that sums to 1, see FusedOutputGradient for the general form),
-        // which is exact and numerically stable even when the output saturates.
+        // a target that sums to 1, see MulticlassCrossEntropy.FusedOutputGradient for the
+        // general form), which is exact and numerically stable even when the output saturates.
         // E.g. sigmoid + BCE: dL/da = (a - y) / (a * (1 - a)) and da/dz = a * (1 - a), the
         // two factors cancel. Computed separately, a saturated output (a ~ 0 or 1) would give
         // a huge dL/da times a tiny da/dz, which loses precision or underflows to zero, and
         // the network would stop learning exactly when it is confidently wrong.
+        // The loss decides which output activations it fuses with (IFusedOutputLoss).
         private static bool HasFusedOutputGradient(Layer layer, ILossFunction lossFunction)
         {
-            var outputActivation = layer.OutputActivation;
-            return (outputActivation is SoftmaxActivation && lossFunction is MulticlassCrossEntropy) ||
-                   (outputActivation is SigmoidActivation && lossFunction is BinaryCrossEntropy);
+            return lossFunction is IFusedOutputLoss fusedLoss && fusedLoss.CanFuseWith(layer.OutputActivation);
         }
 
-        // dL/dz of the output layer for the combinations of HasFusedOutputGradient.
-        // Background: for softmax, da_i/dz_j = a_i * (delta_ij - a_j), and with
-        // dL/da_i = -y_i / a_i the chain rule gives dL/dz_j = a_j * sum(y) - y_j. For a target
-        // that sums to 1 (one-hot or a probability distribution) this is the familiar aL - y,
-        // but multi-hot, all-zero or unnormalized targets need the sum(y) factor. Sigmoid
-        // works per output, so aL - y is exact for any target there.
+        // dL/dz of the output layer for a loss that HasFusedOutputGradient accepted (for the tests)
         internal static Matrix FusedOutputGradient(ILossFunction lossFunction, Matrix outputs, Matrix targets)
         {
-            if (lossFunction is MulticlassCrossEntropy)
-            {
-                return outputs * targets.Data.Sum() - targets;
-            }
-            return outputs - targets;
+            return ((IFusedOutputLoss)lossFunction).FusedOutputGradient(outputs, targets);
         }
 
         // For the serialization and tests
@@ -194,7 +183,7 @@ namespace NeuralNetwork
                 weights[i] = weight;
                 totalWeight += weight;
             }
-            if (!(totalWeight > 0.0) || double.IsInfinity(totalWeight))
+            if (!Guard.IsPositiveFinite(totalWeight))
             {
                 throw new ArgumentException("The sum of the sample weights must be positive and finite.", nameof(trainingData));
             }
@@ -219,10 +208,18 @@ namespace NeuralNetwork
                 throw new ArgumentOutOfRangeException(nameof(epochs), epochs, "Number of epochs must not be negative.");
             }
             Layer.CheckClipValue(gradientClipValue);
-            for (var i = 0; i < trainingData.Count; i++)
+            CheckSamples(trainingData, nameof(trainingData), "target");
+        }
+
+        // Checks that every sample has one input per network input and one output-sized
+        // vector (a target or an output gradient) per network output.
+        // The parameter names identify the bad sample, e.g. "trainingData[3].target".
+        private void CheckSamples(IList<(double[] input, double[] output)> samples, string name, string outputName)
+        {
+            for (var i = 0; i < samples.Count; i++)
             {
-                CheckLength(trainingData[i].input, _layer.NumberOfInputs, $"{nameof(trainingData)}[{i}].input");
-                CheckLength(trainingData[i].target, _layer.NetworkOutputs, $"{nameof(trainingData)}[{i}].target");
+                CheckLength(samples[i].input, _layer.NumberOfInputs, $"{name}[{i}].input");
+                CheckLength(samples[i].output, _layer.NetworkOutputs, $"{name}[{i}].{outputName}");
             }
         }
 
@@ -284,14 +281,14 @@ namespace NeuralNetwork
                         // or with respect to the output pre-activation if the gradient is fused
                         Matrix outputs = Matrix.ConvertToMatrix(output);
                         Matrix targets = Matrix.ConvertToMatrix(target);
-                        Matrix dError = _fusedOutputGradient
-                            ? FusedOutputGradient(_lossFunction, outputs, targets)
+                        Matrix dError = _fusedOutputLoss != null
+                            ? _fusedOutputLoss.FusedOutputGradient(outputs, targets)
                             : _lossFunction.Gradient(outputs, targets);
                         if (weights != null)
                         {
                             dError = dError * weight;
                         }
-                        _layer.Backpropagate(dError, _fusedOutputGradient);
+                        _layer.Backpropagate(dError, _fusedOutputLoss != null);
                     }
 
                     // Optimize divides the accumulated sum by its "batch size". Without weights
@@ -346,11 +343,7 @@ namespace NeuralNetwork
             // Check every sample before backpropagating any of them: an exception halfway
             // through would leave the gradients of the earlier samples in the accumulators,
             // and they would be added to the next update
-            for (var i = 0; i < batch.Count; i++)
-            {
-                CheckLength(batch[i].input, _layer.NumberOfInputs, $"{nameof(batch)}[{i}].input");
-                CheckLength(batch[i].outputGradient, _layer.NetworkOutputs, $"{nameof(batch)}[{i}].outputGradient");
-            }
+            CheckSamples(batch, nameof(batch), "outputGradient");
 
             foreach (var (input, outputGradient) in batch)
             {

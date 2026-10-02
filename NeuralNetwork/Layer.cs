@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace NeuralNetwork
 {
@@ -59,6 +60,14 @@ namespace NeuralNetwork
         private IOptimizer _optimizer;
 
         public Layer(int numberOfInputs, ActivationType activationType, int numberOfOutputs)
+            : this(CreateWeights(numberOfInputs, numberOfOutputs), Matrix.Create(numberOfOutputs, 1), activationType,
+                   OptimizerFactory.Get(OptimizerType.SGD, numberOfInputs, numberOfOutputs), null)
+        {
+            Initialize();
+        }
+
+        // Checks the layer size before the constructor chain allocates anything
+        private static Matrix CreateWeights(int numberOfInputs, int numberOfOutputs)
         {
             if (numberOfInputs <= 0)
             {
@@ -69,17 +78,7 @@ namespace NeuralNetwork
                 throw new ArgumentOutOfRangeException(nameof(numberOfOutputs), numberOfOutputs, "Number of outputs must be positive.");
             }
 
-            _weights = Matrix.Create(numberOfOutputs, numberOfInputs);
-            _bias = Matrix.Create(numberOfOutputs, 1);
-            _activationType = activationType;
-            _activation = ActivationFactory.Get(activationType);
-            _optimizer = OptimizerFactory.Get(OptimizerType.SGD, numberOfInputs, numberOfOutputs);
-            _next = null;
-
-            _dWeights = Matrix.Create(numberOfOutputs, numberOfInputs).Initialize(Initializer.Zero);
-            _dBias = Matrix.Create(numberOfOutputs, 1).Initialize(Initializer.Zero);
-
-            Initialize();
+            return Matrix.Create(numberOfOutputs, numberOfInputs);
         }
 
         // Appends a new layer to the end of the chain. Its number of inputs is the number of
@@ -99,7 +98,7 @@ namespace NeuralNetwork
             return this;
         }
 
-        // Used by Clone and the deserialization
+        // Used by the public constructor, Clone and the deserialization
         protected internal Layer(Matrix weights, Matrix bias, ActivationType activationType, IOptimizer optimizer, Layer next)
         {
             _weights = weights;
@@ -109,8 +108,9 @@ namespace NeuralNetwork
             _optimizer = optimizer;
             _next = next;
 
-            _dWeights = Matrix.Create(_weights.Rows, _weights.Columns).Initialize(Initializer.Zero);
-            _dBias = Matrix.Create(_bias.Rows, _bias.Columns).Initialize(Initializer.Zero);
+            // Matrix.Create zero-fills, so the accumulators start empty
+            _dWeights = Matrix.Create(_weights.Rows, _weights.Columns);
+            _dBias = Matrix.Create(_bias.Rows, _bias.Columns);
         }
 
         public Layer Clone()
@@ -123,19 +123,11 @@ namespace NeuralNetwork
             return new Layer(_weights.Clone(), _bias.Clone(), _activationType, _optimizer.Clone(), next);
         }
 
-        // Glorot initialization suits the saturating activations (sigmoid, tanh, softmax),
-        // He initialization the ReLU-like ones, which zero out about half of their inputs.
-        // Both keep the variance of the activations roughly constant across the layers.
+        // The activation picks the weight distribution (see IActivation.InitialWeight),
+        // the biases start at zero
         private void Initialize()
         {
-            if (_activation is SigmoidActivation || _activation is SoftmaxActivation || _activation is TanHActivation)
-            {
-                _weights.Initialize(() => Initializer.GlorotNormal(NumberOfInputs, NumberOfOutputs));
-            }
-            else
-            {
-                _weights.Initialize(() => Initializer.HeEtAlUniform(NumberOfInputs));
-            }
+            _weights.Initialize(() => _activation.InitialWeight(NumberOfInputs, NumberOfOutputs));
             _bias.Initialize(Initializer.Zero);
         }
 
@@ -268,11 +260,7 @@ namespace NeuralNetwork
         // parameters and the accumulated gradients untouched.
         public void Optimize(double batchSize, double gradientClipValue = 0.0)
         {
-            // Written as a negated check so that NaN is rejected too
-            if (!(batchSize > 0.0) || double.IsPositiveInfinity(batchSize))
-            {
-                throw new ArgumentOutOfRangeException(nameof(batchSize), batchSize, "Batch size must be positive and finite.");
-            }
+            Guard.PositiveFinite(batchSize, nameof(batchSize), "Batch size must be positive and finite.");
             CheckClipValue(gradientClipValue);
 
             OptimizeCore(batchSize, gradientClipValue);
@@ -280,11 +268,7 @@ namespace NeuralNetwork
 
         internal static void CheckClipValue(double gradientClipValue)
         {
-            // Written as a negated check so that NaN is rejected too
-            if (!(gradientClipValue >= 0.0))
-            {
-                throw new ArgumentOutOfRangeException(nameof(gradientClipValue), gradientClipValue, "Gradient clip value must not be negative (0 turns clipping off).");
-            }
+            Guard.NonNegative(gradientClipValue, nameof(gradientClipValue), "Gradient clip value must not be negative (0 turns clipping off).");
         }
 
         // Clears the accumulated gradients of this and all following layers without
@@ -293,9 +277,14 @@ namespace NeuralNetwork
         {
             for (var layer = this; layer != null; layer = layer._next)
             {
-                layer._dWeights.Clear();
-                layer._dBias.Clear();
+                layer.ClearOwnGradients();
             }
+        }
+
+        private void ClearOwnGradients()
+        {
+            _dWeights.Clear();
+            _dBias.Clear();
         }
 
         private void OptimizeCore(double batchSize, double gradientClipValue)
@@ -311,8 +300,7 @@ namespace NeuralNetwork
 
             _optimizer.OneStep(ref _weights, ref _bias, _dWeights, _dBias);
 
-            _dWeights.Clear();
-            _dBias.Clear();
+            ClearOwnGradients();
 
             if (_next != null)
             {
@@ -372,10 +360,9 @@ namespace NeuralNetwork
                 throw new ArgumentException("The source network has a different number of layers.", nameof(source));
             }
 
-            for (target = this, from = source; target != null; target = target._next, from = from._next)
+            foreach (var (targetBlock, sourceBlock) in ParameterBlocks().Zip(source.ParameterBlocks()))
             {
-                SoftUpdate(target._weights.Data, from._weights.Data, tau);
-                SoftUpdate(target._bias.Data, from._bias.Data, tau);
+                SoftUpdate(targetBlock, sourceBlock, tau);
             }
         }
 
@@ -387,8 +374,19 @@ namespace NeuralNetwork
             }
         }
 
-        // Appends the parameters of this and all following layers: per layer the weights
-        // row by row, then the bias
+        // The storage of the parameters of this and all following layers, in the flattened
+        // layout: per layer the weights row by row, then the bias. The flattened weights and
+        // SoftUpdateFrom all walk the parameters through this, so the layout is defined once.
+        private IEnumerable<double[]> ParameterBlocks()
+        {
+            for (Layer layer = this; layer != null; layer = layer._next)
+            {
+                yield return layer._weights.Data;
+                yield return layer._bias.Data;
+            }
+        }
+
+        // Appends the parameters of this and all following layers (see ParameterBlocks)
         public void GetWeightsFlattened(List<double> buffer)
         {
             if (buffer == null)
@@ -397,10 +395,9 @@ namespace NeuralNetwork
             }
 
             buffer.Capacity = Math.Max(buffer.Capacity, buffer.Count + ParameterCount);
-            for (Layer layer = this; layer != null; layer = layer._next)
+            foreach (var block in ParameterBlocks())
             {
-                buffer.AddRange(layer._weights.Data);
-                buffer.AddRange(layer._bias.Data);
+                buffer.AddRange(block);
             }
         }
 
@@ -409,12 +406,10 @@ namespace NeuralNetwork
         {
             var weights = new double[ParameterCount];
             int offset = 0;
-            for (Layer layer = this; layer != null; layer = layer._next)
+            foreach (var block in ParameterBlocks())
             {
-                Array.Copy(layer._weights.Data, 0, weights, offset, layer._weights.Data.Length);
-                offset += layer._weights.Data.Length;
-                Array.Copy(layer._bias.Data, 0, weights, offset, layer._bias.Data.Length);
-                offset += layer._bias.Data.Length;
+                Array.Copy(block, 0, weights, offset, block.Length);
+                offset += block.Length;
             }
             return weights;
         }
@@ -422,7 +417,7 @@ namespace NeuralNetwork
         // Number of weights and biases in this and all following layers
         internal int ParameterCount
         {
-            get { return _weights.Data.Length + _bias.Data.Length + (_next != null ? _next.ParameterCount : 0); }
+            get { return ParameterBlocks().Sum(block => block.Length); }
         }
 
         // Inverse of GetWeightsFlattened, reads the parameters from weights[offset...] and
@@ -445,12 +440,10 @@ namespace NeuralNetwork
                 throw new ArgumentException($"Expected at least {count} values from offset {offset}, got {weights.Length - offset}.", nameof(weights));
             }
 
-            for (Layer layer = this; layer != null; layer = layer._next)
+            foreach (var block in ParameterBlocks())
             {
-                Array.Copy(weights, offset, layer._weights.Data, 0, layer._weights.Data.Length);
-                offset += layer._weights.Data.Length;
-                Array.Copy(weights, offset, layer._bias.Data, 0, layer._bias.Data.Length);
-                offset += layer._bias.Data.Length;
+                Array.Copy(weights, offset, block, 0, block.Length);
+                offset += block.Length;
             }
         }
     }
