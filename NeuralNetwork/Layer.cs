@@ -162,6 +162,10 @@ namespace NeuralNetwork
             get { return _next != null ? _next.OutputActivation : _activation; }
         }
 
+        // For tests
+        internal Matrix DropoutMask { get { return _dropoutMask; } }
+        internal IOptimizer Optimizer { get { return _optimizer; } }
+
         // Number of outputs of the last layer
         internal int NetworkOutputs
         {

@@ -49,6 +49,9 @@ namespace NeuralNetwork
                    (outputActivation is SigmoidActivation && lossFunction is BinaryCrossEntropy);
         }
 
+        // For tests
+        internal Layer FirstLayer { get { return _layer; } }
+
         public NeuralNetwork Clone()
         {
             return new NeuralNetwork(_layer.Clone(), _lossFunction);

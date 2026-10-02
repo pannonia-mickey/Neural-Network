@@ -9,7 +9,22 @@ namespace NeuralNetwork
         private static int _seed = Environment.TickCount;
 
         // Random instance that provides the pseudo-random numbers
-        private static readonly ThreadLocal<Random> RandomInstance = new ThreadLocal<Random>(() => new Random(Interlocked.Increment(ref _seed)));
+        private static ThreadLocal<Random> RandomInstance = CreateRandomInstance();
+
+        private static ThreadLocal<Random> CreateRandomInstance()
+        {
+            return new ThreadLocal<Random>(() => new Random(Interlocked.Increment(ref _seed)));
+        }
+
+        // Makes the random sequence reproducible. Each thread gets its own generator seeded
+        // from this value in the order the threads first use it, so the results are only
+        // reproducible if the random numbers are drawn on a single thread (as the
+        // initialization, dropout and shuffling do).
+        public static void SetSeed(int seed)
+        {
+            _seed = seed;
+            RandomInstance = CreateRandomInstance();
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static double NextDouble()

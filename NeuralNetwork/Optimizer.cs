@@ -69,6 +69,8 @@ namespace NeuralNetwork
     {
         protected double _learningRate;
 
+        internal double LearningRate { get { return _learningRate; } }
+
         public virtual void Init(int inputs, int outputs, double learningRate)
         {
             _learningRate = learningRate;

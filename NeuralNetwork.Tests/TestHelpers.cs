@@ -1,0 +1,90 @@
+using NN = NeuralNetwork.NeuralNetwork;
+
+// RandomGen.SetSeed is global, tests that rely on it must not run concurrently
+[assembly: CollectionBehavior(DisableTestParallelization = true)]
+
+namespace NeuralNetwork.Tests
+{
+    internal static class TestHelpers
+    {
+        public static readonly List<(double[] input, double[] target)> XorOneHot = new()
+        {
+            (new double[] { 0, 0 }, new double[] { 0, 1 }),
+            (new double[] { 1, 0 }, new double[] { 1, 0 }),
+            (new double[] { 0, 1 }, new double[] { 1, 0 }),
+            (new double[] { 1, 1 }, new double[] { 0, 1 }),
+        };
+
+        // Reference losses summed over the outputs, independent of LossFunction.cs
+        public static double ReferenceLoss(LossType lossType, double[] output, double[] target)
+        {
+            double sum = 0.0;
+            for (int i = 0; i < output.Length; i++)
+            {
+                double a = output[i], y = target[i];
+                sum += lossType switch
+                {
+                    LossType.MSE => 0.5 * (a - y) * (a - y),
+                    LossType.MULTICLASS_CROSS_ENTROPY => -y * Math.Log(a),
+                    LossType.BINARY_CROSS_ENTROPY => -(y * Math.Log(a) + (1 - y) * Math.Log(1 - a)),
+                    _ => throw new ArgumentOutOfRangeException(nameof(lossType)),
+                };
+            }
+            return sum;
+        }
+
+        // Forward pass with a fixed dropout mask: the seed is reset before every pass
+        public static Matrix Forward(Layer layer, double[] input, double dropout = 0.0)
+        {
+            RandomGen.SetSeed(42);
+            return layer.Forward(Matrix.ConvertToMatrix(input), dropout);
+        }
+
+        // Maximum relative error between the backpropagated gradient with respect to the
+        // input and the central finite difference of the reference loss
+        public static double MaxGradientError(Layer layer, LossType lossType, double[] input, double[] target,
+                                              bool fused = false, double dropout = 0.0)
+        {
+            var output = Forward(layer, input, dropout);
+            var targets = Matrix.ConvertToMatrix(target);
+            var dError = fused ? output - targets : LossFunctionFactory.Get(lossType).Gradient(output, targets);
+            var analytic = layer.Backpropagate(dError, fused).ConvertToArray();
+
+            double maxError = 0.0;
+            for (int i = 0; i < input.Length; i++)
+            {
+                const double h = 1e-6;
+                var plus = (double[])input.Clone();
+                var minus = (double[])input.Clone();
+                plus[i] += h;
+                minus[i] -= h;
+
+                var numeric = (ReferenceLoss(lossType, Forward(layer, plus, dropout).ConvertToArray(), target) -
+                               ReferenceLoss(lossType, Forward(layer, minus, dropout).ConvertToArray(), target)) / (2 * h);
+
+                var error = Math.Abs(numeric - analytic[i]) / Math.Max(1e-12, Math.Abs(numeric) + Math.Abs(analytic[i]));
+                maxError = Math.Max(maxError, error);
+            }
+            return maxError;
+        }
+
+        public static NN CreateXorNetwork(OptimizerType optimizerType = OptimizerType.ADAM, double? learningRate = 0.01)
+        {
+            return new NN(
+                new Layer(2, ActivationType.LEAKY_RELU, 4)
+                    .AddLayer(ActivationType.LEAKY_RELU, 8)
+                    .AddLayer(ActivationType.SOFTMAX, 2),
+                LossType.MULTICLASS_CROSS_ENTROPY, optimizerType, learningRate);
+        }
+
+        public static double[][] Outputs(NN network, List<(double[] input, double[] target)> data)
+        {
+            return data.Select(d => network.Forward(d.input)).ToArray();
+        }
+
+        public static bool SameOutputs(double[][] a, double[][] b)
+        {
+            return a.Length == b.Length && a.Zip(b).All(p => p.First.SequenceEqual(p.Second));
+        }
+    }
+}
