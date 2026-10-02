@@ -3,6 +3,13 @@ using System.Threading.Tasks;
 
 namespace NeuralNetwork
 {
+    // Background: two kinds of products are used in the network, do not confuse them:
+    // - Dot (matrix multiplication): combines inputs with weights, W * x in the forward pass,
+    //   WT * deltas and deltas * xT in the backward pass.
+    // - operator * on two matrices (element-wise / Hadamard product): applies per-node
+    //   factors, e.g. dL/da * f'(z) in the chain rule or the dropout mask.
+    // The transposed variants exist because backpropagation runs the same connections in
+    // the opposite direction, which is exactly multiplying by the transposed weight matrix.
     public class Matrix
     {
         // Below this number of multiply-adds the overhead of Parallel.For outweighs its benefit

@@ -2,6 +2,14 @@
 
 namespace NeuralNetwork
 {
+    // Background: the optimizer turns the gradient g = dL/dw into a parameter update. The
+    // gradient points to where the loss increases fastest, so every optimizer steps
+    // against it; they differ in how the step is sized:
+    // - SGD: a fixed fraction (the learning rate) of the gradient.
+    // - Momentum: also keeps moving in the direction of the previous steps, like a ball
+    //   rolling downhill, which dampens zig-zagging in narrow valleys of the loss surface.
+    // - AdaGrad / Adam: an individual, adaptive step size for every parameter, based on
+    //   the history of its own gradients.
     public enum OptimizerType
     {
         SGD,      // Stochastic Gradient Descent
@@ -164,7 +172,9 @@ namespace NeuralNetwork
     }
 
     // Per-parameter learning rate: each step is divided by the root of the sum of all past
-    // squared gradients, so frequently updated parameters take smaller and smaller steps
+    // squared gradients, so frequently updated parameters take smaller and smaller steps.
+    // Good for sparse features (rarely active inputs keep a large step size), but the sum
+    // only grows, so the effective learning rate decays towards zero over a long training.
     internal class AdaGrad : OptimizerBase
     {
         const double EPSILON = 1e-8; // Avoids division by zero
@@ -221,6 +231,14 @@ namespace NeuralNetwork
         }
     }
 
+    // Adaptive Moment Estimation (Kingma & Ba, 2014): combines momentum (m, the running mean
+    // of the gradients gives the direction) with a per-parameter step size (v, the running
+    // mean of the squared gradients, scales the step by 1 / sqrt(v)). Unlike AdaGrad, v is
+    // an exponentially decaying average, so the step size does not shrink to zero.
+    // The step is roughly learningRate in magnitude regardless of the gradient's scale,
+    // which is why Adam needs a smaller learning rate than SGD and works well with defaults.
+    // m and v start at zero and are therefore biased towards zero in the first steps, the
+    // bias correction (dividing by 1 - BETA^t) removes this.
     internal class Adam : OptimizerBase
     {
         const double BETA1 = 0.900; // The beta1 factor for the first moment vector

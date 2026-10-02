@@ -2,8 +2,23 @@
 
 namespace NeuralNetwork
 {
-    public enum ActivationType 
-    { 
+    // Background: an activation function f is applied element-wise to the pre-activation
+    // z = W * x + b of a layer. It must be NON-LINEAR: a chain of linear layers collapses
+    // into a single linear map (W2 * (W1 * x) = (W2 * W1) * x), so without f the network
+    // could only learn linear functions no matter how many layers it has (it could not
+    // even solve XOR, see Program.cs).
+    // Training uses the derivative f'(z) in the backward pass (chain rule), so the shape of
+    // f' matters as much as f itself:
+    // - Saturating functions (sigmoid, tanh) are flat for large |z|, f' ~ 0 there, and the
+    //   gradient shrinks layer by layer ("vanishing gradient"), which slows deep networks.
+    // - ReLU-like functions have f' = 1 for z > 0, so the gradient passes through unchanged.
+    //   Plain ReLU has f' = 0 for z < 0, a node stuck there never learns again ("dying
+    //   ReLU"); Leaky ReLU, ELU and GELU keep a small gradient for negative inputs.
+    // - Output layer activations are chosen by the task: linear for regression (any real
+    //   value), sigmoid for independent yes/no outputs (each in (0, 1)), softmax for
+    //   mutually exclusive classes (a probability distribution summing to 1).
+    public enum ActivationType
+    {
         LINEAR,      // Linear
         SIGMOID,     // Sigmoid
         TANH,        // Hyperbolic tangent
@@ -74,6 +89,9 @@ namespace NeuralNetwork
         }
     }
 
+    // sigma(z) = 1 / (1 + e^-z) squashes any real number into (0, 1), so the output can be
+    // read as a probability. Its derivative a * (1 - a) is at most 0.25 (at z = 0), so every
+    // sigmoid layer shrinks the backpropagated gradient by at least 4x.
     internal class SigmoidActivation : IActivation
     {
         public Matrix Function(Matrix matrix)
@@ -87,6 +105,10 @@ namespace NeuralNetwork
         }
     }
 
+    // softmax(z)_i = e^z_i / sum_j e^z_j turns the raw scores ("logits") of the output layer
+    // into a probability distribution: every output is in (0, 1) and they sum to 1. Unlike the
+    // other activations it is NOT element-wise, each output depends on every input, so the
+    // derivative is a full Jacobian matrix: da_i/dz_j = a_i * (delta_ij - a_j).
     internal class SoftmaxActivation : IActivation
     {
         // Normalizes over the whole (column) vector. Subtracting the maximum does not change
@@ -107,12 +129,16 @@ namespace NeuralNetwork
 
         public Matrix Backward(Matrix input, Matrix output, Matrix outputError)
         {
-            // dL/dz_i = a_i * (dL/da_i - sum_j(dL/da_j * a_j))
+            // Jacobian-vector product without building the Jacobian:
+            // dL/dz_i = sum_j dL/da_j * a_j * (delta_ij - a_i)
+            //         = a_i * (dL/da_i - sum_j(dL/da_j * a_j))
             var weightedSum = (outputError * output).Sum();
             return output * (outputError - weightedSum);
         }
     }
 
+    // f(z) = z, the identity. Only useful in the output layer of a regression network, where
+    // the output must be able to take any real value (see the notes in NeuralNetwork.cs).
     internal class LinearActivation : IActivation
     {
         public Matrix Function(Matrix matrix)
@@ -126,6 +152,9 @@ namespace NeuralNetwork
         }
     }
 
+    // tanh(z) = 2 * sigma(2z) - 1, a rescaled sigmoid with outputs in (-1, 1). Being centered
+    // around zero, the next layer gets inputs of both signs, which usually trains faster
+    // than sigmoid in hidden layers. It still saturates for large |z|.
     internal class TanHActivation : IActivation
     {
         public Matrix Function(Matrix matrix)
@@ -140,6 +169,9 @@ namespace NeuralNetwork
         }
     }
 
+    // ReLU(z) = max(0, z). Cheap, does not saturate for z > 0 and its gradient is exactly 1
+    // there, which makes deep networks trainable. The derivative at z = 0 is undefined, 0 is
+    // used by convention. Nodes whose z stays negative get no gradient ("dying ReLU").
     internal class ReLUActivation : IActivation
     {
         public Matrix Function(Matrix matrix)
@@ -153,6 +185,8 @@ namespace NeuralNetwork
         }
     }
 
+    // Like ReLU, but negative inputs are scaled by a small slope ALPHA instead of being zeroed,
+    // so the gradient never vanishes completely and nodes cannot die.
     internal class LeakyReLUActivation : IActivation
     {
         const double ALPHA = 0.3;
@@ -169,6 +203,8 @@ namespace NeuralNetwork
         }
     }
 
+    // Like ReLU for z >= 0, but smooth for z < 0: approaches -ALPHA as z -> -infinity.
+    // The negative outputs push the mean activation towards zero, similar to tanh.
     internal class ELUActivation : IActivation
     {
         const double ALPHA = 0.3;
@@ -185,7 +221,11 @@ namespace NeuralNetwork
         }
     }
 
-    // Tanh approximation of GELU(z) = z * PHI(z) (Hendrycks & Gimpel, 2016)
+    // Tanh approximation of GELU(z) = z * PHI(z) (Hendrycks & Gimpel, 2016), where PHI is the
+    // cumulative distribution function of the standard normal distribution. A smooth ReLU:
+    // the input is weighted by the probability that a standard normal value is below it.
+    // Used e.g. in transformers (BERT, GPT). It is not monotonic: it dips slightly below zero
+    // around z ~ -0.75, so the output cannot tell which branch z was on.
     internal class GELUActivation : IActivation
     {
         static readonly double C = Math.Sqrt(2.0 / Math.PI);

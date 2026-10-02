@@ -41,7 +41,11 @@ namespace NeuralNetwork.Tests
         }
 
         // Maximum relative error between the backpropagated gradient with respect to the
-        // input and the central finite difference of the reference loss
+        // input and the central finite difference of the reference loss.
+        // Gradient checking: the derivative is approximated numerically by
+        // dL/dx ~ (L(x + h) - L(x - h)) / (2h), which needs no calculus, only forward passes.
+        // The central difference has an O(h^2) error (the one-sided one only O(h)). If the
+        // analytic backpropagation agrees with it, the chain rule is implemented correctly.
         public static double MaxGradientError(Layer layer, LossType lossType, double[] input, double[] target,
                                               bool fused = false, double dropout = 0.0)
         {

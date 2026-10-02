@@ -10,6 +10,10 @@ namespace NeuralNetwork
     /// 1. ReLU activation function is the most trainable.
     /// 2. Use an output layer with Linear activation function only if the loss function is MSE, because
     ///    the Linear activation function can return negative values and Log(x) is undefined for them.
+    /// 3. Typical combinations: regression = LINEAR + MSE, binary classification = SIGMOID +
+    ///    BINARY_CROSS_ENTROPY, multiclass classification = SOFTMAX + MULTICLASS_CROSS_ENTROPY.
+    /// 4. The learning rate is the most important hyperparameter: too large and the cost
+    ///    oscillates or diverges (NaN), too small and the training is very slow.
     /// </summary>
     
     public class NeuralNetwork
@@ -56,6 +60,10 @@ namespace NeuralNetwork
         // For softmax + multiclass cross-entropy (one-hot targets) and sigmoid + binary
         // cross-entropy the gradient with respect to the pre-activation simplifies to aL - y,
         // which is exact and numerically stable even when the output saturates.
+        // E.g. sigmoid + BCE: dL/da = (a - y) / (a * (1 - a)) and da/dz = a * (1 - a), the
+        // two factors cancel. Computed separately, a saturated output (a ~ 0 or 1) would give
+        // a huge dL/da times a tiny da/dz, which loses precision or underflows to zero, and
+        // the network would stop learning exactly when it is confidently wrong.
         private static bool HasFusedOutputGradient(Layer layer, ILossFunction lossFunction)
         {
             var outputActivation = layer.OutputActivation;
@@ -122,6 +130,17 @@ namespace NeuralNetwork
         // dropout: probability of dropping a hidden node during training (Forward never drops).
         // batchSize: number of samples per parameter update; 0 means the whole training set
         // (full-batch gradient descent). Mini-batches are drawn from a reshuffled order every epoch.
+        //
+        // Background: training is gradient descent on the mean loss. One EPOCH is one pass
+        // over the whole training set. For every sample: forward pass -> loss -> gradient of
+        // the loss -> backpropagation, which accumulates the parameter gradients. After every
+        // mini-batch the optimizer moves the parameters a small step against the mean
+        // gradient (the direction in which the loss decreases fastest).
+        // The batch size is a trade-off: the full batch gives the exact gradient but only one
+        // update per epoch; small batches give a noisy estimate but many more updates, and
+        // the noise can even help escape poor local minima. batchSize = 1 is the classic
+        // stochastic gradient descent. Reshuffling every epoch makes the batches different,
+        // so the network does not learn the order of the samples.
         public double Train(List<(double[] input, double[] target)> trainingData, int epochs, double dropout = 0.0, int batchSize = 0)
         {
             if (trainingData == null)
@@ -204,7 +223,9 @@ namespace NeuralNetwork
                 cost /= trainingData.Count;
                 LastTrainingEpochs++;
 
-                // Early stopping if the cost has converged
+                // Early stopping if the cost has converged. Note: this checks the training cost
+                // only, so it detects that training has stalled, not overfitting (which would
+                // need a separate validation set).
                 if (prevCost != null && Math.Abs(cost - prevCost.Value) < TOLERANCE)
                 {
                     break;

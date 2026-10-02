@@ -6,6 +6,14 @@ namespace NeuralNetwork
 {
     class Program
     {
+        // Learns XOR, the classic example of a problem that is not linearly separable: no
+        // single straight line separates {(0,0), (1,1)} from {(1,0), (0,1)}, so a network
+        // without hidden layers (a single linear classifier) cannot solve it. The hidden
+        // layers with non-linear activations learn a new representation of the inputs in
+        // which the two classes become separable.
+        // XOR is treated as a 2-class classification: the targets are one-hot vectors,
+        // [1, 0] = "XOR is 1", [0, 1] = "XOR is 0". The softmax output gives the predicted
+        // probability of each class, the larger one is the prediction.
         static void Main(string[] args)
         {
             NeuralNetwork neuralNetwork = new NeuralNetwork(

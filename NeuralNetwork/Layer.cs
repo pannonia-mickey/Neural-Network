@@ -7,6 +7,25 @@ namespace NeuralNetwork
     // recurse into the following layers.
     // The samples are column vectors: the layer computes a = f(W * x + b), where W is
     // (outputs x inputs), x is (inputs x 1) and b is (outputs x 1).
+    //
+    // Background: each row i of W belongs to one node ("neuron") of the layer. The node
+    // computes a weighted sum of all inputs plus its bias, z_i = sum_j W[i, j] * x_j + b_i,
+    // and passes it through the activation function, a_i = f(z_i). "Fully connected"
+    // (dense) means every node sees every input. W[i, j] is the strength of the connection
+    // from input j to node i, the bias shifts the threshold where the node becomes active.
+    // The weights and biases are the parameters the network learns.
+    //
+    // Training a layer has two passes:
+    // - Forward: compute and cache x, z and a, the backward pass needs them.
+    // - Backward (backpropagation): given dL/da, the derivative of the loss L with respect
+    //   to this layer's output, apply the chain rule to get
+    //     dL/dz = dL/da * f'(z)        ("deltas", the error of each node)
+    //     dL/dW = dL/dz * xT           (each weight W[i, j] scales x_j into z_i)
+    //     dL/db = dL/dz                (the bias is added to z directly)
+    //     dL/dx = WT * dL/dz           (x_j feeds every node, so its errors are summed)
+    //   dL/dx is the dL/da of the previous layer, so the error flows back through the
+    //   network one layer at a time. The parameter gradients tell the optimizer in which
+    //   direction to change W and b to reduce the loss.
     public class Layer
     {
         public int NumberOfInputs { get { return _weights.Columns; } }
@@ -28,7 +47,13 @@ namespace NeuralNetwork
         private Matrix _dWeights;
         private Matrix _dBias;
 
-        // Dropout mask of the last Forward call, null if no dropout was applied
+        // Dropout mask of the last Forward call, null if no dropout was applied.
+        // Dropout is a regularization technique against overfitting (memorizing the training
+        // data instead of generalizing): during training every hidden node is switched off
+        // with probability `dropout`, a new random subset for every sample. The network cannot
+        // rely on any single node, so it learns redundant, more robust features. It is like
+        // training many thinned networks that share their weights; inference (Forward without
+        // dropout) uses the full network, which approximates averaging them.
         private Matrix _dropoutMask;
         private IOptimizer _optimizer;
 
@@ -153,7 +178,10 @@ namespace NeuralNetwork
 
                 if (dropout > 0.0)
                 {
-                    // Inverted dropout: kept nodes are scaled so the expected output is unchanged
+                    // Inverted dropout: kept nodes are scaled so the expected output is unchanged.
+                    // A node survives with probability (1 - dropout), so E[a * mask] =
+                    // (1 - dropout) * a / (1 - dropout) = a. Scaling during training means
+                    // inference needs no correction.
                     _dropoutMask = Matrix.Create(NumberOfOutputs, 1);
                     _dropoutMask.Initialize(() => RandomGen.NextDouble() < dropout ? 0.0 : (1.0 / (1.0 - dropout)));
                     outputs = _outputCache * _dropoutMask;
@@ -218,10 +246,13 @@ namespace NeuralNetwork
                 : _activation.Backward(_preActivationCache, _outputCache, outputError);
             
             // Accumulate the gradients in place: dW += deltas * inputsT, dB += deltas
+            // deltas * inputsT is an outer product: dL/dW[i, j] = deltas_i * x_j, a weight
+            // changes the loss in proportion to its node's error and the input it multiplies
             _dWeights.AddDotTransposeB(deltas, _inputCache);
             _dBias.AddInPlace(deltas);
 
             // dL/dx = WT * deltas, without allocating the transpose
+            // dL/dx_j = sum_i W[i, j] * deltas_i: input j reaches every node i through W[i, j]
             return Matrix.DotTransposeA(_weights, deltas);
         }
 
@@ -229,7 +260,9 @@ namespace NeuralNetwork
         // accumulated since the last call, then clears the accumulators
         public void Optimize(int batchSize)
         {
-            // The accumulated gradients are sums, dividing by the batch size gives the mean
+            // The accumulated gradients are sums, dividing by the batch size gives the mean.
+            // The mean keeps the step size independent of the batch size, so the same
+            // learning rate works for any batch size.
             _optimizer.OneStep(ref _weights, ref _bias, _dWeights / batchSize, _dBias / batchSize);
 
             _dWeights.Clear();
