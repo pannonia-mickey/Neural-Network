@@ -87,7 +87,7 @@ namespace NeuralNetwork
         {
             if (_activation is SigmoidActivation || _activation is SoftmaxActivation || _activation is TanHActivation)
             {
-                _weights.Initialize(() => Initializer.GrolotNormal(NumberOfInputs, NumberOfOutputs));
+                _weights.Initialize(() => Initializer.GlorotNormal(NumberOfInputs, NumberOfOutputs));
             }
             else
             {

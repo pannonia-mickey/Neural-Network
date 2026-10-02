@@ -131,7 +131,7 @@ namespace NeuralNetwork
             return m;
         }
 
-        /* Substraction */
+        /* Subtraction */
 
         public static Matrix operator -(Matrix a, Matrix b)
         {
@@ -177,7 +177,7 @@ namespace NeuralNetwork
         {
             CheckSameSize(a, b);
 
-            /* If two matrixes have the same size, operations are often by default applied element-wise.
+            /* If two matrices have the same size, operations are often by default applied element-wise.
              * This is not matrix multiplication but is rather called the Hadamard product or simply
              * the element-wise product. */
 

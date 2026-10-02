@@ -8,8 +8,8 @@ namespace NeuralNetwork
     /// <summary>
     /// Notes:
     /// 1. ReLU activation function is the most trainable.
-    /// 2. Use output layer with Linear activation function only if the loss function is MSE because.
-    ///    Linear activation function can return negative value and Log(x) is undefined when x is negative.
+    /// 2. Use an output layer with Linear activation function only if the loss function is MSE, because
+    ///    the Linear activation function can return negative values and Log(x) is undefined for them.
     /// </summary>
     
     public class NeuralNetwork
@@ -105,6 +105,10 @@ namespace NeuralNetwork
             return outputs.ConvertToArray();
         }
 
+        // Number of epochs run by the last Train() call, less than the requested
+        // epochs if the training stopped early because the cost converged
+        public int LastTrainingEpochs { get; private set; }
+
         // Clears the optimizer state (e.g. Adam moments). Train() keeps the state between
         // calls, so training can be continued with further Train() calls.
         public void ResetOptimizer()
@@ -145,6 +149,7 @@ namespace NeuralNetwork
 
             double cost = 0.0;
             double? prevCost = null;
+            LastTrainingEpochs = 0;
 
             var order = new int[trainingData.Count];
             for (var i = 0; i < order.Length; i++)
@@ -175,7 +180,7 @@ namespace NeuralNetwork
                         cost += _lossFunction.Function(output, target);
                         Debug.Assert(double.IsNaN(cost) == false, "Cost function has returned a NaN result.");
 
-                        // The partial derivate of the error with respect to actual output,
+                        // The partial derivative of the error with respect to actual output,
                         // or with respect to the output pre-activation if the gradient is fused
                         Matrix outputs = Matrix.ConvertToMatrix(output);
                         Matrix targets = Matrix.ConvertToMatrix(target);
@@ -190,17 +195,12 @@ namespace NeuralNetwork
                 }
 
                 cost /= trainingData.Count;
+                LastTrainingEpochs++;
 
-                // Check whether the cost is converging
-                if (prevCost != null)
+                // Early stopping if the cost has converged
+                if (prevCost != null && Math.Abs(cost - prevCost.Value) < TOLERANCE)
                 {
-                    if (((prevCost >  cost) && ((prevCost - cost) < TOLERANCE)) ||
-                        ((prevCost <= cost) && ((cost - prevCost) < TOLERANCE)))
-                    {
-                        // Early stopping
-                        Console.WriteLine("Early stop...");
-                        break;
-                    }
+                    break;
                 }
 
                 prevCost = cost;

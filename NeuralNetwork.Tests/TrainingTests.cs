@@ -79,6 +79,32 @@ namespace NeuralNetwork.Tests
         }
 
         [Fact]
+        public void LastTrainingEpochsCountsTheEpochsRun()
+        {
+            var network = TestHelpers.CreateXorNetwork();
+
+            network.Train(TestHelpers.XorOneHot, 7);
+            Assert.Equal(7, network.LastTrainingEpochs);
+
+            network.Train(TestHelpers.XorOneHot, 0);
+            Assert.Equal(0, network.LastTrainingEpochs);
+        }
+
+        [Fact]
+        public void TrainingStopsEarlyWhenTheCostConverges()
+        {
+            var network = new NN(new Layer(2, ActivationType.LINEAR, 2), LossType.MSE, OptimizerType.SGD);
+            var input = new double[] { 0.5, -0.5 };
+            // The target is the current output, so the gradient is zero and the cost does not change
+            var data = new List<(double[], double[])> { (input, network.Forward(input)) };
+
+            var cost = network.Train(data, 100);
+
+            Assert.Equal(0.0, cost);
+            Assert.Equal(2, network.LastTrainingEpochs);
+        }
+
+        [Fact]
         public void TrainingDoesNotReorderTheData()
         {
             var data = Rings(50, 1);
