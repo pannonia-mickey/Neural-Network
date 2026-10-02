@@ -115,6 +115,115 @@ namespace NeuralNetwork.Tests
             Assert.Equal(copy, data);
         }
 
+        const double SgdLearningRate = 0.1;
+
+        // Single linear layer with fixed parameters, trained with plain SGD on MSE
+        static NN LinearSgdNetwork()
+        {
+            var network = new NN(new Layer(2, ActivationType.LINEAR, 1), LossType.MSE, OptimizerType.SGD, SgdLearningRate);
+            network.FirstLayer.Weights[0, 0] = 0.5;
+            network.FirstLayer.Weights[0, 1] = -0.3;
+            network.FirstLayer.Bias[0, 0] = 0.1;
+            return network;
+        }
+
+        static double[] Parameters(NN network)
+        {
+            var layer = network.FirstLayer;
+            return new[] { layer.Weights[0, 0], layer.Weights[0, 1], layer.Bias[0, 0] };
+        }
+
+        // One SGD step on the mean MSE gradient of the batch, parameters are { w0, w1, b }
+        static double[] ReferenceStep(double[] p, IEnumerable<(double[] input, double[] target)> batch)
+        {
+            var gradient = new double[3];
+            var count = 0;
+            foreach (var (x, y) in batch)
+            {
+                var error = p[0] * x[0] + p[1] * x[1] + p[2] - y[0];
+                gradient[0] += error * x[0];
+                gradient[1] += error * x[1];
+                gradient[2] += error;
+                count++;
+            }
+            return p.Select((v, i) => v - SgdLearningRate * gradient[i] / count).ToArray();
+        }
+
+        static bool Close(double[] a, double[] b)
+        {
+            return a.Zip(b).All(p => Math.Abs(p.First - p.Second) < 1e-12);
+        }
+
+        static IEnumerable<int[]> Permutations(int[] items)
+        {
+            if (items.Length <= 1)
+            {
+                yield return items;
+                yield break;
+            }
+            foreach (var first in items)
+            {
+                foreach (var rest in Permutations(items.Where(i => i != first).ToArray()))
+                {
+                    yield return rest.Prepend(first).ToArray();
+                }
+            }
+        }
+
+        // The parameters are updated after every mini-batch, and the last smaller
+        // mini-batch is averaged over its own size
+        [Fact]
+        public void MiniBatchesUpdateAfterEveryBatch()
+        {
+            // Identical samples, so the shuffled order does not matter
+            var sample = (input: new double[] { 1, 2 }, target: new double[] { 0.7 });
+            var data = new List<(double[] input, double[] target)> { sample, sample, sample };
+            var network = LinearSgdNetwork();
+            var expected = ReferenceStep(ReferenceStep(Parameters(network), data.Take(2)), data.Skip(2));
+
+            network.Train(data, 1, batchSize: 2);
+
+            Assert.True(Close(expected, Parameters(network)), $"expected [{string.Join(", ", expected)}], got [{string.Join(", ", Parameters(network))}]");
+        }
+
+        // Every epoch visits the samples in a new uniformly random order
+        [Theory]
+        [InlineData(3, 1, 600)]
+        [InlineData(2, 2, 400)]
+        public void MiniBatchOrderIsUniformlyRandomInEveryEpoch(int samples, int epochs, int runs)
+        {
+            var data = new List<(double[] input, double[] target)>
+            {
+                (new double[] { 1, 2 }, new double[] { 0.7 }),
+                (new double[] { -1, 0.5 }, new double[] { 0.2 }),
+                (new double[] { 0.3, -1.5 }, new double[] { -0.4 }),
+            }.Take(samples).ToList();
+
+            // The expected parameters for every sequence of per-epoch orders
+            var outcomes = new List<double[]> { Parameters(LinearSgdNetwork()) };
+            for (var epoch = 0; epoch < epochs; epoch++)
+            {
+                outcomes = outcomes.SelectMany(p => Permutations(Enumerable.Range(0, samples).ToArray())
+                    .Select(order => order.Aggregate(p, (q, i) => ReferenceStep(q, new[] { data[i] })))).ToList();
+            }
+
+            var counts = new int[outcomes.Count];
+            for (var seed = 0; seed < runs; seed++)
+            {
+                RandomGen.SetSeed(seed);
+                var network = LinearSgdNetwork();
+                network.Train(data, epochs, batchSize: 1);
+
+                var index = outcomes.FindIndex(p => Close(p, Parameters(network)));
+                Assert.True(index >= 0, "the parameters do not match any sample order");
+                counts[index]++;
+            }
+
+            // Each order is expected runs / outcomes.Count times
+            var expectedCount = runs / (double)outcomes.Count;
+            Assert.All(counts, c => Assert.InRange(c, 0.6 * expectedCount, 1.4 * expectedCount));
+        }
+
         [Fact]
         public void SameSeedGivesSameResult()
         {

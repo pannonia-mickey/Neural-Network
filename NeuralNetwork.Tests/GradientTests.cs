@@ -1,3 +1,5 @@
+using NN = NeuralNetwork.NeuralNetwork;
+
 namespace NeuralNetwork.Tests
 {
     public class GradientTests
@@ -44,6 +46,96 @@ namespace NeuralNetwork.Tests
             var error = TestHelpers.MaxGradientError(layer, LossType.MSE, Input, new double[] { 0.5, -1.0 }, dropout: dropout);
 
             Assert.True(error < MaxRelativeError, $"max relative error {error:E2}");
+        }
+
+        static IEnumerable<(Matrix matrix, int row, int col)> AllParameters(NN network)
+        {
+            for (var layer = network.FirstLayer; layer != null; layer = layer.Next)
+            {
+                foreach (var matrix in new[] { layer.Weights, layer.Bias })
+                {
+                    for (int row = 0; row < matrix.Rows; row++)
+                    {
+                        for (int col = 0; col < matrix.Columns; col++)
+                        {
+                            yield return (matrix, row, col);
+                        }
+                    }
+                }
+            }
+        }
+
+        // One full-batch SGD step must follow the gradient of the cost, whether or not the
+        // network uses the fused output gradient for the activation and loss combination
+        [Theory]
+        [InlineData(ActivationType.SOFTMAX, LossType.MULTICLASS_CROSS_ENTROPY)]
+        [InlineData(ActivationType.SIGMOID, LossType.BINARY_CROSS_ENTROPY)]
+        [InlineData(ActivationType.SIGMOID, LossType.MULTICLASS_CROSS_ENTROPY)]
+        [InlineData(ActivationType.SOFTMAX, LossType.BINARY_CROSS_ENTROPY)]
+        [InlineData(ActivationType.SOFTMAX, LossType.MSE)]
+        [InlineData(ActivationType.SIGMOID, LossType.MSE)]
+        [InlineData(ActivationType.LINEAR, LossType.MSE)]
+        public void TrainStepFollowsTheCostGradient(ActivationType outputActivation, LossType lossType)
+        {
+            const double learningRate = 0.1;
+            RandomGen.SetSeed(4);
+            var network = new NN(new Layer(3, ActivationType.TANH, 4).AddLayer(outputActivation, 3),
+                                 lossType, OptimizerType.SGD, learningRate);
+            var target = new double[] { 0, 1, 0 };
+
+            var parameters = AllParameters(network).ToList();
+            var numeric = parameters.Select(p =>
+            {
+                const double h = 1e-6;
+                var value = p.matrix[p.row, p.col];
+                p.matrix[p.row, p.col] = value + h;
+                var plus = TestHelpers.ReferenceLoss(lossType, network.Forward(Input), target);
+                p.matrix[p.row, p.col] = value - h;
+                var minus = TestHelpers.ReferenceLoss(lossType, network.Forward(Input), target);
+                p.matrix[p.row, p.col] = value;
+                return (plus - minus) / (2 * h);
+            }).ToList();
+            var before = parameters.Select(p => p.matrix[p.row, p.col]).ToList();
+
+            network.Train(new List<(double[], double[])> { (Input, target) }, 1);
+
+            for (int i = 0; i < parameters.Count; i++)
+            {
+                var p = parameters[i];
+                var analytic = (before[i] - p.matrix[p.row, p.col]) / learningRate;
+                var error = Math.Abs(numeric[i] - analytic) / Math.Max(1e-8, Math.Abs(numeric[i]) + Math.Abs(analytic));
+                Assert.True(error < 1e-5, $"parameter {i}: numeric {numeric[i]}, analytic {analytic}");
+            }
+        }
+
+        // With a saturated output the chain rule through the activation underflows to zero,
+        // the fused gradient aL - y keeps learning
+        [Theory]
+        [InlineData(ActivationType.SOFTMAX, LossType.MULTICLASS_CROSS_ENTROPY)]
+        [InlineData(ActivationType.SIGMOID, LossType.BINARY_CROSS_ENTROPY)]
+        public void SaturatedOutputStillLearns(ActivationType outputActivation, LossType lossType)
+        {
+            const double learningRate = 0.1;
+            var softmax = outputActivation == ActivationType.SOFTMAX;
+            var network = new NN(new Layer(1, outputActivation, softmax ? 2 : 1), lossType, OptimizerType.SGD, learningRate);
+            var weights = network.FirstLayer.Weights;
+            weights[0, 0] = 50.0;
+            if (softmax)
+            {
+                weights[1, 0] = -50.0;
+            }
+            network.FirstLayer.Bias.Clear();
+            // The output is confidently wrong: [1, e^-100] for softmax, 1 - e^-50 for sigmoid
+            var target = softmax ? new double[] { 0, 1 } : new double[] { 0 };
+
+            network.Train(new List<(double[], double[])> { (new double[] { 1 }, target) }, 1);
+
+            // dL/dz = aL - y = 1 for the first output (and -1 for the second softmax output)
+            Assert.Equal(50.0 - learningRate, weights[0, 0], 1e-9);
+            if (softmax)
+            {
+                Assert.Equal(-50.0 + learningRate, weights[1, 0], 1e-9);
+            }
         }
     }
 }

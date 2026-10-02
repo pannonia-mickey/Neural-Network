@@ -133,7 +133,22 @@ namespace NeuralNetwork.Tests
             yield return Case("unknown activation", m => m["Layers"][0]["Activation"] = "SWISH");
             yield return Case("missing bias", m => m["Layers"][0].AsObject().Remove("Bias"));
             yield return Case("wrong bias length", m => m["Layers"][0]["Bias"].AsArray().RemoveAt(0));
-            yield return Case("empty weights", m => m["Layers"][0]["Weights"] = new JsonArray());
+            // A missing enum would silently fall back to its first value (SGD, LINEAR)
+            yield return Case("missing optimizer", m => m.Remove("Optimizer"));
+            yield return Case("missing activation", m => m["Layers"][0].AsObject().Remove("Activation"));
+            // The bias matches, so only the weight check can reject these
+            yield return Case("empty weights", m =>
+            {
+                m["Layers"][2]["Weights"] = new JsonArray();
+                m["Layers"][2]["Bias"] = new JsonArray();
+            });
+            yield return Case("empty weight rows", m =>
+            {
+                foreach (var row in m["Layers"][0]["Weights"].AsArray())
+                {
+                    row.AsArray().Clear();
+                }
+            });
             yield return Case("non-rectangular weights", m => m["Layers"][0]["Weights"][1].AsArray().RemoveAt(0));
             yield return Case("layer size mismatch", m => m["Layers"].AsArray().RemoveAt(1));
         }
