@@ -123,19 +123,11 @@ namespace NeuralNetwork
             return new Layer(_weights.Clone(), _bias.Clone(), _activationType, _optimizer.Clone(), next);
         }
 
-        // Glorot initialization suits the saturating activations (sigmoid, tanh, softmax),
-        // He initialization the ReLU-like ones, which zero out about half of their inputs.
-        // Both keep the variance of the activations roughly constant across the layers.
+        // The activation picks the weight distribution (see IActivation.InitialWeight),
+        // the biases start at zero
         private void Initialize()
         {
-            if (_activation is SigmoidActivation || _activation is SoftmaxActivation || _activation is TanHActivation)
-            {
-                _weights.Initialize(() => Initializer.GlorotNormal(NumberOfInputs, NumberOfOutputs));
-            }
-            else
-            {
-                _weights.Initialize(() => Initializer.HeEtAlUniform(NumberOfInputs));
-            }
+            _weights.Initialize(() => _activation.InitialWeight(NumberOfInputs, NumberOfOutputs));
             _bias.Initialize(Initializer.Zero);
         }
 
