@@ -232,7 +232,8 @@ namespace NeuralNetwork
         // the gradient of each mini-batch, is weighted the same way: sum(w_i * x_i) / sum(w_i).
         // Without weights that is the plain mean over the samples.
         // totalWeight: the sum of the weights (already checked), or the sample count without weights.
-        private double TrainCore(List<(double[] input, double[] target)> trainingData, double[] weights, double totalWeight, int epochs, double dropout, int batchSize, double gradientClipValue)
+        // Internal for the tests: only they combine weights with mini-batches.
+        internal double TrainCore(List<(double[] input, double[] target)> trainingData, double[] weights, double totalWeight, int epochs, double dropout, int batchSize, double gradientClipValue)
         {
             if (batchSize == 0 || batchSize > trainingData.Count)
             {

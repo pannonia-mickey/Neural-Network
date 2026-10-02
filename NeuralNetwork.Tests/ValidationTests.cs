@@ -247,6 +247,46 @@ namespace NeuralNetwork.Tests
             Assert.Equal(before.Length, offset);
         }
 
+        // A weighted mini-batch whose weights are all 0 has no weighted mean: it must not
+        // step (Optimize(0) would turn every parameter into NaN), the other batches still do
+        [Fact]
+        public void ZeroWeightMiniBatchIsSkipped()
+        {
+            var network = new NN(new Layer(2, ActivationType.TANH, 3).AddLayer(ActivationType.LINEAR, 1), LossType.MSE, OptimizerType.SGD, 0.1);
+            var reference = network.Clone();
+            var zeroWeight = (input: new double[] { 1, -1 }, target: new double[] { 5 });
+            var positive = (input: new double[] { 0.5, 0.2 }, target: new double[] { -1 });
+
+            // Batches of one sample: one batch has only the zero weight, whichever order the shuffle gives
+            var data = new List<(double[], double[])> { zeroWeight, positive };
+            network.TrainCore(data, new double[] { 0, 2 }, 2, 1, 0.0, 1, 0.0);
+            reference.Train(new List<(double[], double[])> { positive }, 1);
+
+            Assert.All(network.GetWeightsFlattened(), w => Assert.True(double.IsFinite(w)));
+            AssertClose(reference.GetWeightsFlattened(), network.GetWeightsFlattened());
+        }
+
+        [Fact]
+        public void LayerGetWeightsFlattenedAppendsToTheBuffer()
+        {
+            var network = TestHelpers.CreateXorNetwork();
+            var buffer = new List<double> { 1, 2 };
+
+            network.FirstLayer.GetWeightsFlattened(buffer);
+
+            Assert.Equal(new double[] { 1, 2 }.Concat(network.GetWeightsFlattened()), buffer);
+            Assert.Throws<ArgumentNullException>(() => network.FirstLayer.GetWeightsFlattened(null));
+        }
+
+        [Fact]
+        public void SetWeightsFlattenedRejectsNull()
+        {
+            var network = TestHelpers.CreateXorNetwork();
+            int offset = 0;
+
+            Assert.Equal("weights", Assert.Throws<ArgumentNullException>(() => network.SetWeightsFlattened(null, ref offset)).ParamName);
+        }
+
         private static void AssertClose(double[] expected, double[] actual)
         {
             Assert.Equal(expected.Length, actual.Length);
