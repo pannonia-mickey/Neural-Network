@@ -17,6 +17,8 @@ namespace NeuralNetwork
         [NonSerialized]
         private Matrix _inputCache;
         [NonSerialized]
+        private Matrix _preActivationCache;
+        [NonSerialized]
         private Matrix _outputCache;
         [NonSerialized]
         private Matrix _dWeights;
@@ -91,12 +93,12 @@ namespace NeuralNetwork
             _bias.Initialize(Initializer.Zero);
         }
 
-        public void SetOptimizer(OptimizerType optimizerType)
+        public void SetOptimizer(OptimizerType optimizerType, double? learningRate = null)
         {
-            _optimizer = OptimizerFactory.Get(optimizerType, NumberOfInputs, NumberOfOutputs);
+            _optimizer = OptimizerFactory.Get(optimizerType, NumberOfInputs, NumberOfOutputs, learningRate);
             if (_next != null)
             {
-                _next.SetOptimizer(optimizerType);
+                _next.SetOptimizer(optimizerType, learningRate);
             }
         }
 
@@ -118,7 +120,8 @@ namespace NeuralNetwork
             }
 
             _inputCache = inputs;
-            _outputCache = _activation.Function(Matrix.Dot(_weights, inputs) + _bias);
+            _preActivationCache = Matrix.Dot(_weights, inputs) + _bias;
+            _outputCache = _activation.Function(_preActivationCache);
 
             if (_next != null)
             {
@@ -167,7 +170,7 @@ namespace NeuralNetwork
 
             Matrix deltas = (_next == null && outputErrorIsPreActivation)
                 ? outputError
-                : _activation.Backward(_outputCache, outputError);
+                : _activation.Backward(_preActivationCache, _outputCache, outputError);
             
             _dWeights += Matrix.Dot(deltas, _inputCache.Transpose());
             _dBias    += deltas;

@@ -20,9 +20,10 @@ namespace NeuralNetwork
         Matrix Gradient(Matrix matrix);
 
         // Maps the error with respect to the activation output (dL/da) to the error
-        // with respect to the pre-activation (dL/dz). Element-wise activations only
-        // need their derivative, activations with a full Jacobian override this.
-        Matrix Backward(Matrix output, Matrix outputError)
+        // with respect to the pre-activation (dL/dz). Element-wise activations whose
+        // derivative can be expressed by the output only need Gradient, activations with
+        // a full Jacobian or a derivative depending on the input (z) override this.
+        Matrix Backward(Matrix input, Matrix output, Matrix outputError)
         {
             return outputError * Gradient(output);
         }
@@ -95,7 +96,7 @@ namespace NeuralNetwork
             return matrix.Loop(z => z * (1.0 - z));
         }
 
-        public Matrix Backward(Matrix output, Matrix outputError)
+        public Matrix Backward(Matrix input, Matrix output, Matrix outputError)
         {
             // dL/dz_i = a_i * (dL/da_i - sum_j(dL/da_j * a_j))
             var weightedSum = (outputError * output).Sum();
@@ -172,16 +173,30 @@ namespace NeuralNetwork
         }
     }
 
+    // Tanh approximation of GELU(z) = z * PHI(z) (Hendrycks & Gimpel, 2016)
     internal class GELUActivation : IActivation
     {
+        static readonly double C = Math.Sqrt(2.0 / Math.PI);
+        const double K = 0.044715;
+
         public Matrix Function(Matrix matrix)
         {
-            return matrix.Loop(z => Math.Exp(-z * z));
+            return matrix.Loop(z => 0.5 * z * (1.0 + Math.Tanh(C * (z + K * z * z * z))));
         }
 
+        // The derivative cannot be expressed by the output, Backward uses the input instead
         public Matrix Gradient(Matrix matrix)
         {
-            return matrix.Loop(z => -2.0 * z * Math.Exp(-z * z));
+            throw new NotSupportedException("The GELU gradient depends on the input, use Backward.");
+        }
+
+        public Matrix Backward(Matrix input, Matrix output, Matrix outputError)
+        {
+            return outputError * input.Loop(z =>
+            {
+                var t = Math.Tanh(C * (z + K * z * z * z));
+                return 0.5 * (1.0 + t) + 0.5 * z * (1.0 - t * t) * C * (1.0 + 3.0 * K * z * z);
+            });
         }
     }
 }

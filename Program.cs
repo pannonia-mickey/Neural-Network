@@ -13,7 +13,9 @@ namespace NeuralNetwork
                  .AddLayer(ActivationType.LEAKY_RELU, 8)
                  .AddLayer(ActivationType.SOFTMAX, 2),
                 LossType.MULTICLASS_CROSS_ENTROPY,
-                OptimizerType.ADAM
+                OptimizerType.ADAM,
+                // The default Adam learning rate (0.001) is too slow for 1000 full-batch epochs
+                learningRate: 0.01
             );
 
             Stopwatch watch = Stopwatch.StartNew();

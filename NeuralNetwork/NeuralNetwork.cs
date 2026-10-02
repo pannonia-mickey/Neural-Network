@@ -22,10 +22,12 @@ namespace NeuralNetwork
         [NonSerialized]
         private bool _fusedOutputGradient;
 
-        public NeuralNetwork(Layer layer, LossType lossType, OptimizerType optimizerType)
+        // learningRate: null means the default learning rate of the optimizer
+        // (see OptimizerFactory.GetDefaultLearningRate)
+        public NeuralNetwork(Layer layer, LossType lossType, OptimizerType optimizerType, double? learningRate = null)
         {
             _layer = layer;
-            _layer.SetOptimizer(optimizerType);
+            _layer.SetOptimizer(optimizerType, learningRate);
             _lossFunction = LossFunctionFactory.Get(lossType);
             _fusedOutputGradient = HasFusedOutputGradient(_layer, _lossFunction);
         }

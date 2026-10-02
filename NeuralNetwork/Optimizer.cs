@@ -22,9 +22,22 @@ namespace NeuralNetwork
     public class OptimizerFactory
     {
         const double DEFAULT_LEARNING_RATE = 0.075;
+        const double DEFAULT_ADAM_LEARNING_RATE = 0.001; // Kingma & Ba, 2014
 
-        public static IOptimizer Get(OptimizerType optimizerType, int inputs, int outputs, double learningRate = DEFAULT_LEARNING_RATE)
+        public static double GetDefaultLearningRate(OptimizerType optimizerType)
         {
+            return optimizerType == OptimizerType.ADAM ? DEFAULT_ADAM_LEARNING_RATE : DEFAULT_LEARNING_RATE;
+        }
+
+        // learningRate: null means the default learning rate of the optimizer
+        public static IOptimizer Get(OptimizerType optimizerType, int inputs, int outputs, double? learningRate = null)
+        {
+            var rate = learningRate ?? GetDefaultLearningRate(optimizerType);
+            if (!(rate > 0.0) || double.IsInfinity(rate))
+            {
+                throw new ArgumentOutOfRangeException(nameof(learningRate), rate, "Learning rate must be a positive finite number.");
+            }
+
             IOptimizer optimizer = null;
 
             switch (optimizerType)
@@ -43,7 +56,7 @@ namespace NeuralNetwork
                     break;
             }
 
-            optimizer.Init(inputs, outputs, learningRate);
+            optimizer.Init(inputs, outputs, rate);
             optimizer.Reset();
 
             return optimizer;
