@@ -100,9 +100,22 @@ namespace NeuralNetwork
             }
         }
 
-        /* Addition */
+        // The element-wise operators below are all built on these two helpers:
+        // Map applies func to every element of a, Zip to every pair of elements of two
+        // matrices of the same size. Both return a new matrix.
+        private static Matrix Map(Matrix a, Func<double, double> func)
+        {
+            var m = new Matrix(a.Rows, a.Columns);
 
-        public static Matrix operator +(Matrix a, Matrix b)
+            for (int i = 0; i < m._matrix.Length; i++)
+            {
+                m._matrix[i] = func(a._matrix[i]);
+            }
+
+            return m;
+        }
+
+        private static Matrix Zip(Matrix a, Matrix b, Func<double, double, double> func)
         {
             CheckSameSize(a, b);
 
@@ -110,94 +123,55 @@ namespace NeuralNetwork
 
             for (int i = 0; i < m._matrix.Length; i++)
             {
-                m._matrix[i] = a._matrix[i] + b._matrix[i];
+                m._matrix[i] = func(a._matrix[i], b._matrix[i]);
             }
 
             return m;
+        }
+
+        /* Addition */
+
+        public static Matrix operator +(Matrix a, Matrix b)
+        {
+            return Zip(a, b, (x, y) => x + y);
         }
 
         public static Matrix operator +(Matrix a, double b)
         {
-            var m = new Matrix(a.Rows, a.Columns);
-
-            for (int i = 0; i < m._matrix.Length; i++)
-            {
-                m._matrix[i] = a._matrix[i] + b;
-            }
-
-            return m;
+            return Map(a, x => x + b);
         }
 
         public static Matrix operator +(double a, Matrix b)
         {
-            var m = new Matrix(b.Rows, b.Columns);
-
-            for (int i = 0; i < m._matrix.Length; i++)
-            {
-                m._matrix[i] = a + b._matrix[i];
-            }
-
-            return m;
+            return Map(b, x => a + x);
         }
 
         /* Subtraction */
 
         public static Matrix operator -(Matrix a, Matrix b)
         {
-            CheckSameSize(a, b);
-
-            var m = new Matrix(a.Rows, a.Columns);
-
-            for (int i = 0; i < m._matrix.Length; i++)
-            {
-                m._matrix[i] = a._matrix[i] - b._matrix[i];
-            }
-
-            return m;
+            return Zip(a, b, (x, y) => x - y);
         }
 
         public static Matrix operator -(double a, Matrix b)
         {
-            var m = new Matrix(b.Rows, b.Columns);
-
-            for (int i = 0; i < m._matrix.Length; i++)
-            {
-                m._matrix[i] = a - b._matrix[i];
-            }
-
-            return m;
+            return Map(b, x => a - x);
         }
 
         public static Matrix operator -(Matrix a, double b)
         {
-            var m = new Matrix(a.Rows, a.Columns);
-
-            for (int i = 0; i < m._matrix.Length; i++)
-            {
-                m._matrix[i] = a._matrix[i] - b;
-            }
-
-            return m;
+            return Map(a, x => x - b);
         }
 
         /* Multiplication */
 
         public static Matrix operator *(Matrix a, Matrix b)
         {
-            CheckSameSize(a, b);
-
             /* If two matrices have the same size, operations are often by default applied element-wise.
              * This is not matrix multiplication but is rather called the Hadamard product or simply
              * the element-wise product. */
 
-            var m = new Matrix(a.Rows, a.Columns);
-
-            for (int i = 0; i < m._matrix.Length; i++)
-            {
-                m._matrix[i] = a._matrix[i] * b._matrix[i];
-            }
-
-            return m;
+            return Zip(a, b, (x, y) => x * y);
         }
 
         public static Matrix Dot(Matrix a, Matrix b)
@@ -345,54 +319,24 @@ namespace NeuralNetwork
 
         public static Matrix operator *(double scalar, Matrix b)
         {
-            var m = new Matrix(b.Rows, b.Columns);
-
-            for (int i = 0; i < m._matrix.Length; i++)
-            {
-                m._matrix[i] = b._matrix[i] * scalar;
-            }
-
-            return m;
+            return Map(b, x => x * scalar);
         }
 
         public static Matrix operator *(Matrix a, double scalar)
         {
-            var m = new Matrix(a.Rows, a.Columns);
-
-            for (int i = 0; i < m._matrix.Length; i++)
-            {
-                m._matrix[i] = a._matrix[i] * scalar;
-            }
-
-            return m;
+            return Map(a, x => x * scalar);
         }
 
         /* Division */
 
         public static Matrix operator /(Matrix a, Matrix b)
         {
-            CheckSameSize(a, b);
-
-            var m = new Matrix(a.Rows, a.Columns);
-
-            for (int i = 0; i < m._matrix.Length; i++)
-            {
-                m._matrix[i] = a._matrix[i] / b._matrix[i];
-            }
-
-            return m;
+            return Zip(a, b, (x, y) => x / y);
         }
 
         public static Matrix operator /(Matrix a, double scalar)
         {
-            var m = new Matrix(a.Rows, a.Columns);
-
-            for (int i = 0; i < m._matrix.Length; i++)
-            {
-                m._matrix[i] = a._matrix[i] / scalar;
-            }
-
-            return m;
+            return Map(a, x => x / scalar);
         }
 
         /* Transpose */
@@ -417,14 +361,7 @@ namespace NeuralNetwork
         // Returns a new matrix with func applied to every element (element-wise map)
         public Matrix Loop(Func<double, double> func)
         {
-            var m = new Matrix(Rows, Columns);
-
-            for (int i = 0; i < _matrix.Length; i++)
-            {
-                m._matrix[i] = func(_matrix[i]);
-            }
-
-            return m;
+            return Map(this, func);
         }
 
         public double Max()
