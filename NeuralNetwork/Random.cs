@@ -8,7 +8,9 @@ namespace NeuralNetwork
     {
         private static int _seed = Environment.TickCount;
 
-        // Random instance that provides the pseudo-random numbers
+        // Random instance that provides the pseudo-random numbers. System.Random is not
+        // thread-safe, so every thread gets its own instance, each with a different seed
+        // (the shared seed is incremented atomically for every new thread).
         private static ThreadLocal<Random> RandomInstance = CreateRandomInstance();
 
         private static ThreadLocal<Random> CreateRandomInstance()
@@ -32,12 +34,15 @@ namespace NeuralNetwork
             return RandomInstance.Value.NextDouble();
         }
 
+        // Uniform in (-scale, scale): a uniform magnitude in [0, scale) with a random sign
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static double NextUniform(double scale = 1.0)
         {
             return RandomInstance.Value.NextDouble() * scale * (RandomInstance.Value.NextDouble() >= 0.5 ? 1.0 : -1.0);
         }
 
+        // Normal distribution with zero mean and the given standard deviation (Box-Muller
+        // transform). NextDouble is in [0, 1), so 1 - NextDouble is in (0, 1] and Log(u1) is finite.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static double NextGaussian(double deviation = 1.0)
         {

@@ -11,13 +11,14 @@ namespace NeuralNetwork
         public int Rows { private set; get; }
         public int Columns { private set; get; }
 
+        // x is the row, y is the column index
         public double this[int x, int y]
         {
             get { return _matrix[x * Columns + y]; }
             set { _matrix[x * Columns + y] = value; }
         }
 
-        // Row-major storage
+        // Row-major storage: element (row, col) is at index row * Columns + col
         private readonly double[] _matrix;
 
         private Matrix(int rows, int cols)
@@ -54,6 +55,7 @@ namespace NeuralNetwork
             return m;
         }
 
+        // Creates a column vector (input.Length x 1)
         public static Matrix ConvertToMatrix(double[] input)
         {
             var m = new Matrix(input.Length, 1);
@@ -205,6 +207,7 @@ namespace NeuralNetwork
             var right = b._matrix;
             var result = m._matrix;
 
+            // Computes row i of the result: m[i, j] = sum_k a[i, k] * b[k, j]
             void Row(int i)
             {
                 int rowStart = i * length;
@@ -242,6 +245,7 @@ namespace NeuralNetwork
             var right = b._matrix;
             var result = m._matrix;
 
+            // m[i, j] = sum_k aT[i, k] * b[k, j] = sum_k a[k, i] * b[k, j]
             void Row(int i)
             {
                 for (int j = 0; j < columns; j++)
@@ -276,6 +280,7 @@ namespace NeuralNetwork
             var right = b._matrix;
             var result = _matrix;
 
+            // this[i, j] += sum_k a[i, k] * bT[k, j] = sum_k a[i, k] * b[j, k]
             void Row(int i)
             {
                 for (int j = 0; j < columns; j++)
@@ -313,6 +318,9 @@ namespace NeuralNetwork
         // Direct access to the storage for in-place updates (e.g. the optimizers)
         internal double[] Data { get { return _matrix; } }
 
+        // Calls row(i) for every row index, in parallel if the total work (number of
+        // multiply-adds) is large enough. The rows are independent: each call writes
+        // only its own row of the result, so no synchronization is needed.
         private static void RunRows(int rows, long work, Action<int> row)
         {
             if (work >= PARALLEL_THRESHOLD && rows > 1)
@@ -399,6 +407,7 @@ namespace NeuralNetwork
 
         /* Loop */
 
+        // Returns a new matrix with func applied to every element (element-wise map)
         public Matrix Loop(Func<double, double> func)
         {
             var m = new Matrix(Rows, Columns);

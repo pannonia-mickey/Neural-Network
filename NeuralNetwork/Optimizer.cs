@@ -10,10 +10,15 @@ namespace NeuralNetwork
         ADAM
     };
 
+    // Every layer has its own optimizer instance, because the state (e.g. moment
+    // estimates) has the same shape as the layer's parameters.
     public interface IOptimizer
     {
+        // Allocates the state for an (outputs x inputs) weight matrix and an (outputs x 1) bias
         void Init(int inputs, int outputs, double learningRate);
+        // Clears the state (e.g. moment estimates), the learning rate is kept
         void Reset();
+        // Updates the parameters in place with the given (batch-averaged) gradients
         void OneStep(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias);
         // Deep copy including the optimizer state (e.g. moment estimates)
         IOptimizer Clone();
@@ -109,10 +114,13 @@ namespace NeuralNetwork
         }
     }
 
+    // SGD with momentum: the step is an exponentially decaying sum of the past
+    // gradients, which smooths the updates and speeds up along consistent directions
     internal class Momentum : OptimizerBase
     {
         const double MOMENTUM = 0.912;
 
+        // The previous update steps (velocities), not the previous gradients
         private Matrix _prevdWeight;
         private Matrix _prevdBias;
 
@@ -155,10 +163,13 @@ namespace NeuralNetwork
         }
     }
 
+    // Per-parameter learning rate: each step is divided by the root of the sum of all past
+    // squared gradients, so frequently updated parameters take smaller and smaller steps
     internal class AdaGrad : OptimizerBase
     {
-        const double EPSILON = 1e-8;
+        const double EPSILON = 1e-8; // Avoids division by zero
 
+        // Sums of the squared gradients
         private Matrix _mW;
         private Matrix _mB;
 
@@ -218,6 +229,7 @@ namespace NeuralNetwork
 
         private double _beta1Power; // BETA1^t, used only for bias correction
         private double _beta2Power; // BETA2^t, used only for bias correction
+        // First (m: mean) and second (v: uncentered variance) moment estimates of the gradients
         private Matrix _mW;
         private Matrix _vW;
         private Matrix _mB;

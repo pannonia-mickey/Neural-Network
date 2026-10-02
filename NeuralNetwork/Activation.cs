@@ -16,7 +16,12 @@ namespace NeuralNetwork
 
     public interface IActivation
     {
+        // a = f(z), applied to the pre-activation z
         Matrix Function(Matrix matrix);
+
+        // Element-wise derivative f'(z), expressed by the OUTPUT a = f(z), not by z.
+        // The lambdas below name their parameter z, but it holds the activation output,
+        // e.g. the sigmoid derivative a * (1 - a).
         Matrix Gradient(Matrix matrix);
 
         // Maps the error with respect to the activation output (dL/da) to the error
@@ -84,6 +89,8 @@ namespace NeuralNetwork
 
     internal class SoftmaxActivation : IActivation
     {
+        // Normalizes over the whole (column) vector. Subtracting the maximum does not change
+        // the result, but prevents Math.Exp from overflowing for large inputs.
         public Matrix Function(Matrix matrix)
         {
             var maxValue = matrix.Max();
@@ -126,6 +133,7 @@ namespace NeuralNetwork
             return matrix.Loop(z => Math.Tanh(z));
         }
 
+        // tanh'(z) = 1 - a^2
         public Matrix Gradient(Matrix matrix)
         {
             return matrix.Loop(z => 1.0 - Math.Pow(z, 2));
@@ -154,6 +162,7 @@ namespace NeuralNetwork
             return matrix.Loop(z => z >= 0 ? z : ALPHA * z);
         }
 
+        // a > 0 exactly when z > 0 (ALPHA is positive), so the output decides the branch
         public Matrix Gradient(Matrix matrix)
         {
             return matrix.Loop(z => z > 0.0 ? 1.0 : ALPHA);
@@ -169,6 +178,7 @@ namespace NeuralNetwork
             return matrix.Loop(z => z >= 0 ? z : ALPHA * (Math.Exp(z) - 1));
         }
 
+        // For z < 0: a = ALPHA * (e^z - 1), so f'(z) = ALPHA * e^z = a + ALPHA
         public Matrix Gradient(Matrix matrix)
         {
             return matrix.Loop(z => z > 0.0 ? 1.0 : z + ALPHA);
@@ -192,6 +202,8 @@ namespace NeuralNetwork
             throw new NotSupportedException("The GELU gradient depends on the input, use Backward.");
         }
 
+        // With t = tanh(C * (z + K * z^3)) and GELU(z) = 0.5 * z * (1 + t), the product rule gives
+        // GELU'(z) = 0.5 * (1 + t) + 0.5 * z * (1 - t^2) * C * (1 + 3 * K * z^2)
         public Matrix Backward(Matrix input, Matrix output, Matrix outputError)
         {
             return outputError * input.Loop(z =>

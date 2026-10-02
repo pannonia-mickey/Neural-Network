@@ -169,6 +169,7 @@ namespace NeuralNetwork
             return array;
         }
 
+        // Expects a non-empty rectangular array (checked by Validate)
         private static double[,] ToRectangular(double[][] array)
         {
             var result = new double[array.Length, array[0].Length];

@@ -14,14 +14,16 @@ namespace NeuralNetwork
     
     public class NeuralNetwork
     {
+        // Training stops early if the epoch cost changes less than this
         const double TOLERANCE = 1e-8;
 
-        private readonly Layer _layer;
+        private readonly Layer _layer; // First layer of the linked layer chain
+        // True if the output layer receives dL/dz = aL - y instead of dL/da (see HasFusedOutputGradient)
+        private readonly bool _fusedOutputGradient;
         private readonly LossType _lossType;
         private readonly ILossFunction _lossFunction;
         private readonly OptimizerType _optimizerType;
         private readonly double _learningRate;
-        private readonly bool _fusedOutputGradient;
 
         // learningRate: null means the default learning rate of the optimizer
         // (see OptimizerFactory.GetDefaultLearningRate)
@@ -116,6 +118,8 @@ namespace NeuralNetwork
             _layer.ResetOptimizer();
         }
 
+        // Trains the network and returns the mean cost per sample of the last epoch.
+        // dropout: probability of dropping a hidden node during training (Forward never drops).
         // batchSize: number of samples per parameter update; 0 means the whole training set
         // (full-batch gradient descent). Mini-batches are drawn from a reshuffled order every epoch.
         public double Train(List<(double[] input, double[] target)> trainingData, int epochs, double dropout = 0.0, int batchSize = 0)
@@ -151,6 +155,7 @@ namespace NeuralNetwork
             double? prevCost = null;
             LastTrainingEpochs = 0;
 
+            // Indices into trainingData; shuffling these keeps the caller's list unchanged
             var order = new int[trainingData.Count];
             for (var i = 0; i < order.Length; i++)
             {
@@ -170,6 +175,8 @@ namespace NeuralNetwork
                 {
                     var batchEnd = Math.Min(batchStart + batchSize, order.Length);
 
+                    // Every sample adds its gradient to the layers' accumulators,
+                    // the parameters are updated only once per mini-batch
                     for (var i = batchStart; i < batchEnd; i++)
                     {
                         var (input, target) = trainingData[order[i]];

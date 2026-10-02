@@ -2,6 +2,11 @@
 
 namespace NeuralNetwork
 {
+    // A fully connected layer. The layers form a singly linked list through _next, so the
+    // first layer represents the whole network: Forward, Backpropagate, Optimize etc.
+    // recurse into the following layers.
+    // The samples are column vectors: the layer computes a = f(W * x + b), where W is
+    // (outputs x inputs), x is (inputs x 1) and b is (outputs x 1).
     public class Layer
     {
         public int NumberOfInputs { get { return _weights.Columns; } }
@@ -9,15 +14,21 @@ namespace NeuralNetwork
 
         private Matrix _weights;
         private Matrix _bias;
-        private Layer _next;
+        private Layer _next; // null for the output layer
 
         private readonly ActivationType _activationType;
         private readonly IActivation _activation;
+
+        // Values of the last Forward call (x, z = W * x + b, a = f(z)), needed by Backpropagate
         private Matrix _inputCache;
         private Matrix _preActivationCache;
         private Matrix _outputCache;
+
+        // Gradients summed over the samples of the current mini-batch, cleared by Optimize
         private Matrix _dWeights;
         private Matrix _dBias;
+
+        // Dropout mask of the last Forward call, null if no dropout was applied
         private Matrix _dropoutMask;
         private IOptimizer _optimizer;
 
@@ -45,6 +56,9 @@ namespace NeuralNetwork
             Initialize();
         }
 
+        // Appends a new layer to the end of the chain. Its number of inputs is the number of
+        // outputs of the current last layer. Returns the FIRST layer (this), so the calls
+        // can be chained: new Layer(...).AddLayer(...).AddLayer(...)
         public Layer AddLayer(ActivationType activationType, int numberOfOutputs)
         {
             if (_next != null)
@@ -83,6 +97,9 @@ namespace NeuralNetwork
             return new Layer(_weights.Clone(), _bias.Clone(), _activationType, _optimizer.Clone(), next);
         }
 
+        // Glorot initialization suits the saturating activations (sigmoid, tanh, softmax),
+        // He initialization the ReLU-like ones, which zero out about half of their inputs.
+        // Both keep the variance of the activations roughly constant across the layers.
         private void Initialize()
         {
             if (_activation is SigmoidActivation || _activation is SoftmaxActivation || _activation is TanHActivation)
@@ -114,6 +131,7 @@ namespace NeuralNetwork
             }
         }
 
+        // Runs this and all following layers and returns the output of the last layer.
         // dropout is the probability of dropping a node (0 <= dropout < 1)
         public Matrix Forward(Matrix inputs, double dropout = 0.0)
         {
@@ -172,6 +190,10 @@ namespace NeuralNetwork
             get { return _next != null ? _next.NetworkOutputs : NumberOfOutputs; }
         }
 
+        // outputError is the error of the NETWORK output (dL/da of the last layer). It is
+        // passed down to the output layer first, then the recursion unwinds backwards
+        // layer by layer. Accumulates the parameter gradients of every layer and returns
+        // dL/dx, the error with respect to this layer's input.
         // If outputErrorIsPreActivation is true, the error passed to the output layer is
         // already dL/dz (e.g. the fused softmax + cross-entropy gradient), so the output
         // layer skips its activation derivative.
@@ -179,14 +201,18 @@ namespace NeuralNetwork
         {
             if (_next != null)
             {
+                // The next layer returns the error with respect to its input, i.e. this layer's output
                 outputError = _next.Backpropagate(outputError, outputErrorIsPreActivation);
 
+                // The forward pass multiplied the output by the mask, so the gradient is
+                // multiplied by it as well (dropped nodes get no gradient)
                 if (_dropoutMask != null)
                 {
                     outputError *= _dropoutMask;
                 }
             }
 
+            // deltas = dL/dz, the error with respect to this layer's pre-activation
             Matrix deltas = (_next == null && outputErrorIsPreActivation)
                 ? outputError
                 : _activation.Backward(_preActivationCache, _outputCache, outputError);
@@ -195,13 +221,15 @@ namespace NeuralNetwork
             _dWeights.AddDotTransposeB(deltas, _inputCache);
             _dBias.AddInPlace(deltas);
 
-            // WT * deltas without allocating the transpose
+            // dL/dx = WT * deltas, without allocating the transpose
             return Matrix.DotTransposeA(_weights, deltas);
         }
 
+        // Updates the parameters of this and all following layers with the gradients
+        // accumulated since the last call, then clears the accumulators
         public void Optimize(int batchSize)
         {
-            // Update parameters using gradient
+            // The accumulated gradients are sums, dividing by the batch size gives the mean
             _optimizer.OneStep(ref _weights, ref _bias, _dWeights / batchSize, _dBias / batchSize);
 
             _dWeights.Clear();

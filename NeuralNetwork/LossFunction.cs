@@ -12,7 +12,9 @@ namespace NeuralNetwork
 
     public interface ILossFunction
     {
+        // Loss of one sample, summed over the outputs
         double Function(double[] output, double[] target);
+        // dL/da, the derivative of Function with respect to each network output
         Matrix Gradient(Matrix output, Matrix target);
     }
 
@@ -85,6 +87,7 @@ namespace NeuralNetwork
 
     internal class MSE : LossFunctionBase
     {
+        // Halved squared error, so the derivative is simply aL - y
         public override double Function(double[] output, double[] target)
         {
             return CalculateCost(output, target, (aL, y) => ((aL - y) * (aL - y)) / 2.0);
@@ -103,6 +106,8 @@ namespace NeuralNetwork
             return CalculateCost(output, target, (aL, y) => -(y * Math.Log(Clip(aL)) + (1.0 - y) * Math.Log(1.0 - Clip(aL))));
         }
 
+        // dL/da = -(y / a - (1 - y) / (1 - a)). With a sigmoid output layer the network
+        // uses the fused dL/dz = aL - y instead.
         public override Matrix Gradient(Matrix output, Matrix target)
         {
             return GetLossGradient(output, target, (aL, y) => -((y / Clip(aL)) - ((1.0 - y) / (1.0 - Clip(aL)))));
