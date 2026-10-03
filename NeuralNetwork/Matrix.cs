@@ -474,6 +474,16 @@ namespace NeuralNetwork
             return m;
         }
 
+        // Inverse of FromColumns: stores column j as a new array in columns[start + j], e.g.
+        // the per-sample results of a chunk of a mini-batch
+        internal void CopyColumnsTo(double[][] columns, int start)
+        {
+            for (int j = 0; j < Columns; j++)
+            {
+                columns[start + j] = Column(j);
+            }
+        }
+
         internal double[] Column(int j)
         {
             var column = new double[Rows];

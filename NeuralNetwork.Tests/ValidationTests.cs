@@ -287,6 +287,41 @@ namespace NeuralNetwork.Tests
             Assert.Equal("weights", Assert.Throws<ArgumentNullException>(() => network.SetWeightsFlattened(null, ref offset)).ParamName);
         }
 
+        [Fact]
+        public void LayerBackpropagateNeedsCurrentActivations()
+        {
+            var layer = new Layer(2, ActivationType.TANH, 3).AddLayer(ActivationType.LINEAR, 1);
+            var input = Matrix.ConvertToMatrix(new double[] { 0.5, -0.5 });
+            var error = Matrix.ConvertToMatrix(new double[] { 1.0 });
+
+            Assert.Throws<InvalidOperationException>(() => layer.Backpropagate(error));
+            Assert.Throws<ArgumentNullException>(() => layer.Backpropagate(null));
+
+            layer.Forward(input);
+            Assert.Throws<ArgumentException>(() => layer.Backpropagate(Matrix.Create(1, 2)));
+
+            // The parameters changed since the forward pass. The check comes before any
+            // layer accumulates, so the gradients stay empty and the step is a no-op for SGD.
+            layer.Backpropagate(error);
+            layer.Optimize(1.0);
+            var weights = layer.GetWeightsFlattened();
+            Assert.Throws<InvalidOperationException>(() => layer.Backpropagate(error));
+            layer.Optimize(1.0);
+            AssertClose(weights, layer.GetWeightsFlattened());
+
+            var offset = 0;
+            layer.Forward(input);
+            layer.SetWeightsFlattened(weights, ref offset);
+            Assert.Throws<InvalidOperationException>(() => layer.Backpropagate(error));
+
+            layer.Forward(input);
+            layer.SoftUpdateFrom(layer.Clone(), 1.0);
+            Assert.Throws<InvalidOperationException>(() => layer.Backpropagate(error));
+
+            layer.Forward(input);
+            layer.Backpropagate(error);
+        }
+
         private static void AssertClose(double[] expected, double[] actual)
         {
             Assert.Equal(expected.Length, actual.Length);

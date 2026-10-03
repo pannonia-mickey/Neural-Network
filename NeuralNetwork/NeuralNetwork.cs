@@ -107,9 +107,53 @@ namespace NeuralNetwork
             return NetworkSerializer.FromJson(json);
         }
 
+        // Writes a temporary file next to the target and swaps it in, so a crash or a full
+        // disk leaves the previous file intact instead of a truncated one.
+        // - The temporary name is unique, so concurrent saves never write the same file
+        //   (the last swap wins) and an existing "<path>.tmp" of the user is not touched.
+        // - Flushing to the disk before the swap makes sure that the renamed file has its
+        //   content even after a power loss, not only in the OS cache.
+        // - A symbolic link is followed, so the link stays and its target gets the new
+        //   content; File.Replace keeps the attributes and the ACL of an existing file.
+        // - On any failure the temporary file is deleted.
         public void Save(string path)
         {
-            File.WriteAllText(path, ToJson());
+            if (path == null)
+            {
+                throw new ArgumentNullException(nameof(path));
+            }
+
+            var target = new FileInfo(path);
+            if (target.LinkTarget != null)
+            {
+                target = (FileInfo)target.ResolveLinkTarget(returnFinalTarget: true);
+            }
+            var temp = Path.Combine(target.DirectoryName, $".{target.Name}.{Guid.NewGuid():N}.tmp");
+
+            try
+            {
+                using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
+                using (var writer = new StreamWriter(stream))
+                {
+                    writer.Write(ToJson());
+                    writer.Flush();
+                    stream.Flush(flushToDisk: true);
+                }
+
+                if (target.Exists)
+                {
+                    File.Replace(temp, target.FullName, destinationBackupFileName: null);
+                }
+                else
+                {
+                    File.Move(temp, target.FullName);
+                }
+            }
+            finally
+            {
+                // After a successful swap the file is gone already, Delete ignores that
+                File.Delete(temp);
+            }
         }
 
         public static NeuralNetwork Load(string path)
@@ -246,6 +290,7 @@ namespace NeuralNetwork
             double cost = 0.0;
             double? prevCost = null;
             LastTrainingEpochs = 0;
+            DiscardGradients(); // leftovers of the low-level API would be added to the first step
 
             // Indices into trainingData; shuffling these keeps the caller's list unchanged
             var order = new int[trainingData.Count];
@@ -336,7 +381,9 @@ namespace NeuralNetwork
         // One optimizer step from caller-supplied gradients dL/da of the network output
         // (e.g. a policy gradient that has no target vector), averaged over the batch.
         // The loss function of the network is not used.
-        public void TrainOnGradients(IList<(double[] input, double[] outputGradient)> batch, double gradientClipValue = 0.0)
+        // outputGradientsArePreActivation: the gradients are dL/dz of the output layer
+        // instead of dL/da, and its activation derivative is skipped (see Backpropagate).
+        public void TrainOnGradients(IList<(double[] input, double[] outputGradient)> batch, double gradientClipValue = 0.0, bool outputGradientsArePreActivation = false)
         {
             if (batch == null)
             {
@@ -353,16 +400,145 @@ namespace NeuralNetwork
             // through would leave the gradients of the earlier samples in the accumulators,
             // and they would be added to the next update
             CheckSamples(batch, nameof(batch), "outputGradient");
+            DiscardGradients(); // leftovers of the low-level API would be added to this step
 
             for (var chunkStart = 0; chunkStart < batch.Count; chunkStart += CHUNK_SIZE)
             {
                 var count = Math.Min(CHUNK_SIZE, batch.Count - chunkStart);
                 var start = chunkStart;
                 _layer.Forward(Matrix.FromColumns(_layer.NumberOfInputs, count, j => batch[start + j].input));
-                _layer.Backpropagate(Matrix.FromColumns(_layer.NetworkOutputs, count, j => batch[start + j].outputGradient));
+                _layer.Backpropagate(Matrix.FromColumns(_layer.NetworkOutputs, count, j => batch[start + j].outputGradient), outputGradientsArePreActivation);
             }
 
             _layer.Optimize(batch.Count, gradientClipValue);
+        }
+
+        // Low-level training API for networks that the caller combines, e.g. a shared trunk
+        // whose output feeds several head networks:
+        //   1. ForwardTraining on every network, front to back (a head gets the trunk outputs)
+        //   2. Backpropagate on every network, back to front; it returns dL/dx per sample,
+        //      which is dL/da of the network in front (gradients of several heads are summed)
+        //   3. ApplyGradients on every network
+        // ForwardTraining keeps its own copy of the cached activations, so other forward
+        // passes (Forward, even on the shared Layer objects) may run before Backpropagate.
+        // Changing the weights in between (ApplyGradients, Train, SoftUpdateFrom, ...) makes
+        // that copy stale, and Backpropagate throws. Each ForwardTraining allows one
+        // Backpropagate (sum the gradients of several heads first). ApplyGradients applies
+        // everything accumulated since the previous step; Train and TrainOnGradients discard
+        // such leftovers, and DiscardGradients drops them when a combined step is abandoned.
+        // Actor-critic: a softmax actor head should get its policy gradient as dL/dz
+        // (outputGradientsArePreActivation), see Backpropagate.
+
+        // The activations of the last ForwardTraining, one cache per chunk of at most
+        // CHUNK_SIZE samples, null if there is none: no call yet, Backpropagate already used
+        // them, or they were discarded
+        private List<(Layer.ForwardCache cache, int start, int count)> _trainingChunks;
+
+        // Number of samples of the last ForwardTraining in _trainingChunks, 0 if there is none
+        private int _trainingBatchSize;
+
+        // Number of samples whose gradients Backpropagate accumulated since the last step
+        private int _accumulatedSamples;
+
+        // Runs the samples through the network, in chunks of CHUNK_SIZE like the training
+        // loop, and keeps the activations for Backpropagate. Returns the outputs, one array
+        // per sample. dropout: probability of dropping a hidden node, as in Train; the masks
+        // are kept with the activations, so Backpropagate uses the same ones.
+        // Background: the activations of every sample have to be kept until Backpropagate,
+        // so the memory grows with the batch anyway. The chunks keep each matrix (and the
+        // temporaries of the backward pass) small instead of one huge allocation per layer.
+        public double[][] ForwardTraining(IList<double[]> inputs, double dropout = 0.0)
+        {
+            CheckVectors(inputs, _layer.NumberOfInputs, nameof(inputs));
+
+            var chunks = new List<(Layer.ForwardCache cache, int start, int count)>();
+            var outputs = new double[inputs.Count][];
+            for (var chunkStart = 0; chunkStart < inputs.Count; chunkStart += CHUNK_SIZE)
+            {
+                var count = Math.Min(CHUNK_SIZE, inputs.Count - chunkStart);
+                var start = chunkStart;
+                _layer.Forward(Matrix.FromColumns(_layer.NumberOfInputs, count, j => inputs[start + j]), dropout)
+                      .CopyColumnsTo(outputs, start);
+                chunks.Add((_layer.CaptureForwardCache(), start, count));
+            }
+
+            _trainingChunks = chunks;
+            _trainingBatchSize = inputs.Count;
+            return outputs;
+        }
+
+        // Accumulates the parameter gradients for dL/da of the outputs of the last
+        // ForwardTraining (one array per sample, in the same order) and returns dL/dx, the
+        // gradient with respect to the inputs, one array per sample.
+        // outputGradientsArePreActivation: the gradients are dL/dz, the gradient with respect
+        // to the pre-activation of the output layer, so its activation derivative is skipped.
+        // Background: for a softmax policy and L = -A * log(pi_a) (A: advantage of the taken
+        // action a), dL/da is -A / pi_a at a and 0 elsewhere, which blows up as pi_a -> 0 and
+        // is then multiplied by the softmax Jacobian. The chain rule through the Jacobian
+        // simplifies to dL/dz = A * (pi - onehot(a)), which is bounded and needs no division.
+        public double[][] Backpropagate(IList<double[]> outputGradients, bool outputGradientsArePreActivation = false)
+        {
+            if (_trainingChunks == null)
+            {
+                throw new InvalidOperationException("Backpropagate needs a preceding ForwardTraining call on this network.");
+            }
+            CheckVectors(outputGradients, _layer.NetworkOutputs, nameof(outputGradients));
+            if (outputGradients.Count != _trainingBatchSize)
+            {
+                throw new ArgumentException($"Expected {_trainingBatchSize} output gradients (one per sample of the last ForwardTraining), got {outputGradients.Count}.", nameof(outputGradients));
+            }
+
+            // All chunks were computed with the same weights, so if Layer.Backpropagate
+            // rejects stale activations, it does so on the first chunk, before anything
+            // has been accumulated
+            var inputGradients = new double[outputGradients.Count][];
+            foreach (var (cache, start, count) in _trainingChunks)
+            {
+                _layer.RestoreForwardCache(cache);
+                _layer.Backpropagate(Matrix.FromColumns(_layer.NetworkOutputs, count, j => outputGradients[start + j]), outputGradientsArePreActivation)
+                      .CopyColumnsTo(inputGradients, start);
+            }
+
+            _accumulatedSamples += _trainingBatchSize;
+            DiscardActivations();
+            return inputGradients;
+        }
+
+        // One optimizer step on the gradients accumulated by Backpropagate, averaged over
+        // batchSize. The default is the number of samples backpropagated since the last step;
+        // pass another divisor only on purpose (e.g. the total weight of weighted samples).
+        // See Layer.Optimize.
+        // Background: a step without gradients is not a no-op. Momentum and Adam keep moving
+        // the weights along their stored moments, so stepping twice per batch would silently
+        // train with a different update rule; that is why it throws instead.
+        public void ApplyGradients(double? batchSize = null, double gradientClipValue = 0.0)
+        {
+            if (_accumulatedSamples == 0)
+            {
+                throw new InvalidOperationException("ApplyGradients needs a preceding Backpropagate call on this network since the last step.");
+            }
+
+            // Optimize checks its arguments before changing anything, so on an exception
+            // the gradients stay accumulated and the counter stays consistent
+            _layer.Optimize(batchSize ?? _accumulatedSamples, gradientClipValue);
+            _accumulatedSamples = 0;
+            DiscardActivations(); // they belong to the old weights, Backpropagate would reject them
+        }
+
+        // Drops the gradients accumulated by Backpropagate and the activations kept by
+        // ForwardTraining without changing the parameters, e.g. when a combined step is
+        // abandoned after some of the networks have already been backpropagated
+        public void DiscardGradients()
+        {
+            _layer.ClearGradients();
+            _accumulatedSamples = 0;
+            DiscardActivations();
+        }
+
+        private void DiscardActivations()
+        {
+            _trainingChunks = null;
+            _trainingBatchSize = 0;
         }
 
         // Moves the parameters towards the source network by tau, see Layer.SoftUpdateFrom
@@ -386,6 +562,24 @@ namespace NeuralNetwork
         public void SetWeightsFlattened(double[] weights, ref int offset)
         {
             _layer.SetWeightsFlattened(weights, ref offset);
+        }
+
+        // Checks a list of per-sample vectors, e.g. the inputs of ForwardTraining. The
+        // parameter names identify the bad sample, e.g. "inputs[3]".
+        private static void CheckVectors(IList<double[]> vectors, int expectedLength, string name)
+        {
+            if (vectors == null)
+            {
+                throw new ArgumentNullException(name);
+            }
+            if (vectors.Count == 0)
+            {
+                throw new ArgumentException("The list must not be empty.", name);
+            }
+            for (var i = 0; i < vectors.Count; i++)
+            {
+                CheckLength(vectors[i], expectedLength, $"{name}[{i}]");
+            }
         }
 
         private static void CheckLength(double[] array, int expectedLength, string name)

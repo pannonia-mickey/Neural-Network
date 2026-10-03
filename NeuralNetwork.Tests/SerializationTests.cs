@@ -89,6 +89,57 @@ namespace NeuralNetwork.Tests
         }
 
         [Fact]
+        public void SaveReplacesTheFileAndLeavesNoTemporaryFile()
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"nn-test-{Guid.NewGuid()}"));
+            try
+            {
+                var path = Path.Combine(directory.FullName, "model.json");
+                var userTemp = path + ".tmp";
+                File.WriteAllText(userTemp, "not ours");
+
+                TestHelpers.CreateXorNetwork().Save(path);
+                var original = TrainedXorNetwork();
+                original.Save(path);
+
+                Assert.True(TestHelpers.SameOutputs(TestHelpers.Outputs(original, TestHelpers.XorOneHot),
+                                                    TestHelpers.Outputs(NN.Load(path), TestHelpers.XorOneHot)));
+                Assert.Equal("not ours", File.ReadAllText(userTemp));
+                Assert.Equal(new[] { "model.json", "model.json.tmp" }, directory.GetFiles().Select(f => f.Name).OrderBy(n => n, StringComparer.Ordinal));
+            }
+            finally
+            {
+                directory.Delete(recursive: true);
+            }
+        }
+
+        [Fact]
+        public void FailedSaveLeavesTheFileAndNoTemporaryFile()
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"nn-test-{Guid.NewGuid()}"));
+            try
+            {
+                var path = Path.Combine(directory.FullName, "model.json");
+                var original = TrainedXorNetwork();
+                original.Save(path);
+
+                // The target is locked, so the swap fails after the temporary file is written
+                using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    Assert.ThrowsAny<IOException>(() => TestHelpers.CreateXorNetwork().Save(path));
+                }
+
+                Assert.True(TestHelpers.SameOutputs(TestHelpers.Outputs(original, TestHelpers.XorOneHot),
+                                                    TestHelpers.Outputs(NN.Load(path), TestHelpers.XorOneHot)));
+                Assert.Equal(new[] { "model.json" }, directory.GetFiles().Select(f => f.Name));
+            }
+            finally
+            {
+                directory.Delete(recursive: true);
+            }
+        }
+
+        [Fact]
         public void JsonIsReadable()
         {
             var json = TrainedXorNetwork().ToJson();
