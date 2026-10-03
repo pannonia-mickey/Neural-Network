@@ -61,6 +61,11 @@ namespace NeuralNetwork
         private Matrix _dWeights;
         private Matrix _dBias;
 
+        // Number of samples Backpropagate accumulated through this layer as the entry of the
+        // chain since the gradients were last cleared. It lives next to the accumulators, so
+        // every NeuralNetwork wrapping the same first layer sees the same count.
+        private int _accumulatedSamples;
+
         // Dropout mask of the last Forward call, null if no dropout was applied.
         // Dropout is a regularization technique against overfitting (memorizing the training
         // data instead of generalizing): during training every hidden node is switched off
@@ -244,8 +249,12 @@ namespace NeuralNetwork
             }
 
             CheckForwardCache(outputError.Columns, nameof(outputError));
-            return BackpropagateCore(outputError, outputErrorIsPreActivation);
+            var inputError = BackpropagateCore(outputError, outputErrorIsPreActivation);
+            _accumulatedSamples += outputError.Columns;
+            return inputError;
         }
+
+        internal int AccumulatedSamples { get { return _accumulatedSamples; } }
 
         // Checks the whole chain before any layer accumulates, so an invalid call leaves the
         // accumulated gradients untouched
@@ -384,6 +393,7 @@ namespace NeuralNetwork
         {
             _dWeights.Clear();
             _dBias.Clear();
+            _accumulatedSamples = 0;
         }
 
         private void OptimizeCore(double batchSize, double gradientClipValue)

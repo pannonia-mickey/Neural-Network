@@ -389,18 +389,21 @@ namespace NeuralNetwork
             {
                 throw new ArgumentNullException(nameof(batch));
             }
-            if (batch.Count == 0)
-            {
-                return;
-            }
-
             Layer.CheckClipValue(gradientClipValue);
 
             // Check every sample before backpropagating any of them: an exception halfway
             // through would leave the gradients of the earlier samples in the accumulators,
             // and they would be added to the next update
             CheckSamples(batch, nameof(batch), "outputGradient");
-            DiscardGradients(); // leftovers of the low-level API would be added to this step
+
+            // Leftovers of the low-level API (gradients and activations) would be added to
+            // this step. They are dropped for an empty batch too, so the call behaves the same
+            // whatever the batch size.
+            DiscardGradients();
+            if (batch.Count == 0)
+            {
+                return;
+            }
 
             for (var chunkStart = 0; chunkStart < batch.Count; chunkStart += CHUNK_SIZE)
             {
@@ -436,9 +439,6 @@ namespace NeuralNetwork
 
         // Number of samples of the last ForwardTraining in _trainingChunks, 0 if there is none
         private int _trainingBatchSize;
-
-        // Number of samples whose gradients Backpropagate accumulated since the last step
-        private int _accumulatedSamples;
 
         // Runs the samples through the network, in chunks of CHUNK_SIZE like the training
         // loop, and keeps the activations for Backpropagate. Returns the outputs, one array
@@ -499,7 +499,6 @@ namespace NeuralNetwork
                       .CopyColumnsTo(inputGradients, start);
             }
 
-            _accumulatedSamples += _trainingBatchSize;
             DiscardActivations();
             return inputGradients;
         }
@@ -507,21 +506,22 @@ namespace NeuralNetwork
         // One optimizer step on the gradients accumulated by Backpropagate, averaged over
         // batchSize. The default is the number of samples backpropagated since the last step;
         // pass another divisor only on purpose (e.g. the total weight of weighted samples).
-        // See Layer.Optimize.
+        // See Layer.Optimize. The count is kept by the first layer next to the gradients, so
+        // it stays correct even if several networks wrap the same first layer.
         // Background: a step without gradients is not a no-op. Momentum and Adam keep moving
         // the weights along their stored moments, so stepping twice per batch would silently
         // train with a different update rule; that is why it throws instead.
         public void ApplyGradients(double? batchSize = null, double gradientClipValue = 0.0)
         {
-            if (_accumulatedSamples == 0)
+            var accumulatedSamples = _layer.AccumulatedSamples;
+            if (accumulatedSamples == 0)
             {
-                throw new InvalidOperationException("ApplyGradients needs a preceding Backpropagate call on this network since the last step.");
+                throw new InvalidOperationException("ApplyGradients needs a preceding Backpropagate call through these layers since the last step.");
             }
 
             // Optimize checks its arguments before changing anything, so on an exception
-            // the gradients stay accumulated and the counter stays consistent
-            _layer.Optimize(batchSize ?? _accumulatedSamples, gradientClipValue);
-            _accumulatedSamples = 0;
+            // the gradients and their count stay accumulated. Otherwise it clears both.
+            _layer.Optimize(batchSize ?? accumulatedSamples, gradientClipValue);
             DiscardActivations(); // they belong to the old weights, Backpropagate would reject them
         }
 
@@ -530,8 +530,7 @@ namespace NeuralNetwork
         // abandoned after some of the networks have already been backpropagated
         public void DiscardGradients()
         {
-            _layer.ClearGradients();
-            _accumulatedSamples = 0;
+            _layer.ClearGradients(); // clears the sample count too
             DiscardActivations();
         }
 
