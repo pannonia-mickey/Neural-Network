@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 
 namespace NeuralNetwork
 {
@@ -8,7 +9,11 @@ namespace NeuralNetwork
     // first layer represents the whole network: Forward, Backpropagate, Optimize etc.
     // recurse into the following layers.
     // The samples are column vectors: the layer computes a = f(W * x + b), where W is
-    // (outputs x inputs), x is (inputs x 1) and b is (outputs x 1).
+    // (outputs x inputs), x is (inputs x 1) and b is (outputs x 1). A mini-batch of B
+    // samples is processed at once as an (inputs x B) matrix X, one sample per column:
+    // Z = W * X + b (b added to every column). Every column gives the same result as a
+    // separate pass, but each weight is loaded from memory once for all B samples instead
+    // of once per sample, which is what makes the matrix products fast.
     //
     // Background: each row i of W belongs to one node ("neuron") of the layer. The node
     // computes a weighted sum of all inputs plus its bias, z_i = sum_j W[i, j] * x_j + b_i,
@@ -150,6 +155,7 @@ namespace NeuralNetwork
         }
 
         // Runs this and all following layers and returns the output of the last layer.
+        // inputs: (NumberOfInputs x B), one sample per column.
         // dropout is the probability of dropping a node (0 <= dropout < 1)
         public Matrix Forward(Matrix inputs, double dropout = 0.0)
         {
@@ -159,7 +165,8 @@ namespace NeuralNetwork
             }
 
             _inputCache = inputs;
-            _preActivationCache = Matrix.Dot(_weights, inputs) + _bias;
+            _preActivationCache = Matrix.Dot(_weights, inputs);
+            _preActivationCache.AddToEachColumn(_bias);
             _outputCache = _activation.Function(_preActivationCache);
 
             if (_next != null)
@@ -175,7 +182,8 @@ namespace NeuralNetwork
                     // A node survives with probability (1 - dropout), so E[a * mask] =
                     // (1 - dropout) * a / (1 - dropout) = a. Scaling during training means
                     // inference needs no correction.
-                    _dropoutMask = Matrix.Create(NumberOfOutputs, 1);
+                    // Every sample (column) gets its own mask
+                    _dropoutMask = Matrix.Create(NumberOfOutputs, inputs.Columns);
                     _dropoutMask.Initialize(() => RandomGen.NextDouble() < dropout ? 0.0 : (1.0 / (1.0 - dropout)));
                     outputs = _outputCache * _dropoutMask;
                 }
@@ -211,10 +219,11 @@ namespace NeuralNetwork
             get { return _next != null ? _next.NetworkOutputs : NumberOfOutputs; }
         }
 
-        // outputError is the error of the NETWORK output (dL/da of the last layer). It is
+        // outputError is the error of the NETWORK output (dL/da of the last layer), one
+        // column per sample of the last Forward call. It is
         // passed down to the output layer first, then the recursion unwinds backwards
-        // layer by layer. Accumulates the parameter gradients of every layer and returns
-        // dL/dx, the error with respect to this layer's input.
+        // layer by layer. Accumulates the parameter gradients of every layer, summed over
+        // the samples, and returns dL/dx, the error with respect to this layer's input.
         // If outputErrorIsPreActivation is true, the error passed to the output layer is
         // already dL/dz (e.g. the fused softmax + cross-entropy gradient), so the output
         // layer skips its activation derivative.
@@ -239,10 +248,12 @@ namespace NeuralNetwork
                 : _activation.Backward(_preActivationCache, _outputCache, outputError);
             
             // Accumulate the gradients in place: dW += deltas * inputsT, dB += deltas
-            // deltas * inputsT is an outer product: dL/dW[i, j] = deltas_i * x_j, a weight
-            // changes the loss in proportion to its node's error and the input it multiplies
+            // For one sample deltas * inputsT is an outer product: dL/dW[i, j] = deltas_i * x_j,
+            // a weight changes the loss in proportion to its node's error and the input it
+            // multiplies. For a mini-batch the same product sums these over the samples
+            // (columns), and the bias gradient is the row sum of the deltas.
             _dWeights.AddDotTransposeB(deltas, _inputCache);
-            _dBias.AddInPlace(deltas);
+            _dBias.AddRowSums(deltas);
 
             // dL/dx = WT * deltas, without allocating the transpose
             // dL/dx_j = sum_i W[i, j] * deltas_i: input j reaches every node i through W[i, j]
@@ -322,7 +333,13 @@ namespace NeuralNetwork
             }
             else
             {
-                for (int i = 0; i < data.Length; i++)
+                // SIMD division gives the same result as the scalar one
+                int i = 0;
+                for (; i <= data.Length - Vector<double>.Count; i += Vector<double>.Count)
+                {
+                    (new Vector<double>(data, i) / batchSize).CopyTo(data, i);
+                }
+                for (; i < data.Length; i++)
                 {
                     data[i] /= batchSize;
                 }

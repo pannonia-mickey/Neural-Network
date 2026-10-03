@@ -1,4 +1,7 @@
 ﻿using System;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 
 namespace NeuralNetwork
@@ -12,8 +15,12 @@ namespace NeuralNetwork
     // the opposite direction, which is exactly multiplying by the transposed weight matrix.
     public class Matrix
     {
-        // Below this number of multiply-adds the overhead of Parallel.For outweighs its benefit
-        const int PARALLEL_THRESHOLD = 1 << 16;
+        // Below this number of multiply-adds the overhead of Parallel.For outweighs its benefit.
+        // A matrix times a single column vector is limited by the memory traffic (every weight
+        // is loaded for one multiply-add), the blocked mini-batch product (AddProduct) does
+        // several times more arithmetic in the same time, so it pays off only later.
+        const long PARALLEL_THRESHOLD_VECTOR = 1 << 16;
+        const long PARALLEL_THRESHOLD_BLOCKED = 1 << 20;
 
         public int Rows { private set; get; }
         public int Columns { private set; get; }
@@ -188,24 +195,22 @@ namespace NeuralNetwork
             var right = b._matrix;
             var result = m._matrix;
 
-            // Computes row i of the result: m[i, j] = sum_k a[i, k] * b[k, j]
-            void Row(int i)
+            if (columns == 1)
             {
-                int rowStart = i * length;
-                for (int j = 0; j < columns; j++)
+                // Matrix * column vector (the forward pass W * x): m[i] = row i of a . b,
+                // both contiguous in memory
+                RunRanges(a.Rows, (long)a.Rows * length, PARALLEL_THRESHOLD_VECTOR, (from, to) =>
                 {
-                    double temp = 0.0;
-
-                    for (int k = 0; k < length; k++)
+                    for (int i = from; i < to; i++)
                     {
-                        temp += left[rowStart + k] * right[k * columns + j];
+                        result[i] = DotProduct(left.AsSpan(i * length, length), right);
                     }
-
-                    result[i * columns + j] = temp;
-                }
+                });
             }
-
-            RunRows(a.Rows, (long)a.Rows * length * columns, Row);
+            else
+            {
+                AddProduct(result, left, length, 1, right, a.Rows, length, columns);
+            }
 
             return m;
         }
@@ -227,22 +232,26 @@ namespace NeuralNetwork
             var result = m._matrix;
 
             // m[i, j] = sum_k aT[i, k] * b[k, j] = sum_k a[k, i] * b[k, j]
-            void Row(int i)
+            // Column i of a is strided in memory, so instead of reading it element by element
+            // the rows of a are added up: m = sum_k (row k of a)T * (row k of b).
+            if (columns == 1)
             {
-                for (int j = 0; j < columns; j++)
+                // WT * deltas (the backward pass): m = sum_k b[k] * (row k of a). In parallel
+                // the result is split into column ranges, each is a contiguous slice of every row of a.
+                RunRanges(aColumns, (long)aColumns * length, PARALLEL_THRESHOLD_VECTOR, (from, to) =>
                 {
-                    double temp = 0.0;
-
+                    var slice = result.AsSpan(from, to - from);
                     for (int k = 0; k < length; k++)
                     {
-                        temp += left[k * aColumns + i] * right[k * columns + j];
+                        MultiplyAdd(right[k], left.AsSpan(k * aColumns + from, to - from), slice);
                     }
-
-                    result[i * columns + j] = temp;
-                }
+                });
             }
-
-            RunRows(m.Rows, (long)m.Rows * length * columns, Row);
+            else
+            {
+                // aT[i, k] = a[k, i]: the product reads a with swapped strides, no transpose needed
+                AddProduct(result, left, 1, aColumns, right, m.Rows, length, columns);
+            }
 
             return m;
         }
@@ -262,22 +271,181 @@ namespace NeuralNetwork
             var result = _matrix;
 
             // this[i, j] += sum_k a[i, k] * bT[k, j] = sum_k a[i, k] * b[j, k]
-            void Row(int i)
+            if (length == 1)
             {
-                for (int j = 0; j < columns; j++)
+                // Outer product of two column vectors (deltas * inputsT): row i += a[i] * bT
+                RunRanges(Rows, (long)Rows * columns, PARALLEL_THRESHOLD_VECTOR, (from, to) =>
                 {
-                    double temp = 0.0;
+                    for (int i = from; i < to; i++)
+                    {
+                        MultiplyAdd(left[i], right, result.AsSpan(i * columns, columns));
+                    }
+                });
+            }
+            else
+            {
+                // A sum over the mini-batch (deltas * inputsT). The product needs contiguous rows
+                // of the right factor, so b (inputs x batch, small) is transposed once.
+                AddProduct(result, left, length, 1, b.Transpose()._matrix, Rows, length, columns);
+            }
+        }
+
+        // result += left * right: (rows x length) * (length x columns). result and right are
+        // row-major, element (i, k) of left is left[i * rowStride + k * columnStride], so left
+        // can be read transposed. Row i of the result is a linear combination of the rows of right:
+        // result[i, :] += sum_k left[i, k] * right[k, :], so every inner loop runs over
+        // contiguous rows. Every element is still summed over k in order, so the result does
+        // not depend on how the rows are split between the threads.
+        private static void AddProduct(double[] result, double[] left, int rowStride, int columnStride, double[] right, int rows, int length, int columns)
+        {
+            RunRanges(rows, (long)rows * length * columns, PARALLEL_THRESHOLD_BLOCKED, (from, to) =>
+                AddProductRows(result, left, rowStride, columnStride, right, from, to, length, columns));
+        }
+
+        // Background: register blocking. A 4 x (2 vectors) tile of the result is kept in CPU
+        // registers while k runs over the whole length: for every k, two vectors of row k of
+        // right and four elements of left (one per row, broadcast to a vector) give eight
+        // fused multiply-adds. Every value loaded from memory is used 2-4 times, instead of
+        // loading and storing the result for every single multiply-add, so the loop is
+        // limited by the arithmetic instead of the memory traffic.
+        // The loads skip the bounds checks (LoadUnsafe), the indices are kept in range by the
+        // loop bounds and the size checks of the callers.
+        private static void AddProductRows(double[] result, double[] left, int rowStride, int columnStride, double[] right, int from, int to, int length, int columns)
+        {
+            int width = Vector<double>.Count;
+            ref double res = ref MemoryMarshal.GetArrayDataReference(result);
+            ref double l = ref MemoryMarshal.GetArrayDataReference(left);
+            ref double r = ref MemoryMarshal.GetArrayDataReference(right);
+
+            int i = from;
+            for (; i + 4 <= to; i += 4)
+            {
+                int j = 0;
+                for (; j + 2 * width <= columns; j += 2 * width)
+                {
+                    nuint o0 = (nuint)(i * columns + j), o1 = o0 + (nuint)columns, o2 = o1 + (nuint)columns, o3 = o2 + (nuint)columns;
+                    nuint w = (nuint)width;
+                    var c00 = Vector.LoadUnsafe(ref res, o0); var c01 = Vector.LoadUnsafe(ref res, o0 + w);
+                    var c10 = Vector.LoadUnsafe(ref res, o1); var c11 = Vector.LoadUnsafe(ref res, o1 + w);
+                    var c20 = Vector.LoadUnsafe(ref res, o2); var c21 = Vector.LoadUnsafe(ref res, o2 + w);
+                    var c30 = Vector.LoadUnsafe(ref res, o3); var c31 = Vector.LoadUnsafe(ref res, o3 + w);
 
                     for (int k = 0; k < length; k++)
                     {
-                        temp += left[i * length + k] * right[j * length + k];
+                        int a0 = i * rowStride + k * columnStride;
+                        nuint ok = (nuint)(k * columns + j);
+                        var b0 = Vector.LoadUnsafe(ref r, ok);
+                        var b1 = Vector.LoadUnsafe(ref r, ok + w);
+
+                        var a = new Vector<double>(Unsafe.Add(ref l, a0));
+                        c00 = Vector.MultiplyAddEstimate(a, b0, c00); c01 = Vector.MultiplyAddEstimate(a, b1, c01);
+                        a = new Vector<double>(Unsafe.Add(ref l, a0 + rowStride));
+                        c10 = Vector.MultiplyAddEstimate(a, b0, c10); c11 = Vector.MultiplyAddEstimate(a, b1, c11);
+                        a = new Vector<double>(Unsafe.Add(ref l, a0 + 2 * rowStride));
+                        c20 = Vector.MultiplyAddEstimate(a, b0, c20); c21 = Vector.MultiplyAddEstimate(a, b1, c21);
+                        a = new Vector<double>(Unsafe.Add(ref l, a0 + 3 * rowStride));
+                        c30 = Vector.MultiplyAddEstimate(a, b0, c30); c31 = Vector.MultiplyAddEstimate(a, b1, c31);
                     }
 
-                    result[i * columns + j] += temp;
+                    c00.StoreUnsafe(ref res, o0); c01.StoreUnsafe(ref res, o0 + w);
+                    c10.StoreUnsafe(ref res, o1); c11.StoreUnsafe(ref res, o1 + w);
+                    c20.StoreUnsafe(ref res, o2); c21.StoreUnsafe(ref res, o2 + w);
+                    c30.StoreUnsafe(ref res, o3); c31.StoreUnsafe(ref res, o3 + w);
+                }
+
+                // The columns that do not fill two vectors
+                for (int row = i; row < i + 4; row++)
+                {
+                    AddProductRowTail(result, left, rowStride, columnStride, right, row, j, length, columns);
                 }
             }
 
-            RunRows(Rows, (long)Rows * length * columns, Row);
+            // The rows that do not fill a block of four
+            for (; i < to; i++)
+            {
+                AddProductRowTail(result, left, rowStride, columnStride, right, i, 0, length, columns);
+            }
+        }
+
+        // result[i, j..] += sum_k left[i, k] * right[k, j..], one vector at a time, then element-wise
+        private static void AddProductRowTail(double[] result, double[] left, int rowStride, int columnStride, double[] right, int i, int j, int length, int columns)
+        {
+            int width = Vector<double>.Count;
+            ref double res = ref MemoryMarshal.GetArrayDataReference(result);
+            ref double r = ref MemoryMarshal.GetArrayDataReference(right);
+
+            for (; j + width <= columns; j += width)
+            {
+                nuint o = (nuint)(i * columns + j);
+                var c = Vector.LoadUnsafe(ref res, o);
+                for (int k = 0; k < length; k++)
+                {
+                    c = Vector.MultiplyAddEstimate(new Vector<double>(left[i * rowStride + k * columnStride]), Vector.LoadUnsafe(ref r, (nuint)(k * columns + j)), c);
+                }
+                c.StoreUnsafe(ref res, o);
+            }
+
+            for (; j < columns; j++)
+            {
+                double c = result[i * columns + j];
+                for (int k = 0; k < length; k++)
+                {
+                    c += left[i * rowStride + k * columnStride] * right[k * columns + j];
+                }
+                result[i * columns + j] = c;
+            }
+        }
+
+        // Background: the inner loops below use SIMD (single instruction, multiple data):
+        // Vector<double> holds several doubles (4 with AVX2) and one instruction multiplies
+        // or adds all of them at once. DotProduct keeps one partial sum per vector lane and
+        // adds them up at the end, so its summation order (and the last bits of the result)
+        // differs from a plain left-to-right loop; MultiplyAdd computes every element
+        // independently, so its result is the same as the scalar loop.
+
+        // sum_i x[i] * y[i]
+        private static double DotProduct(ReadOnlySpan<double> x, ReadOnlySpan<double> y)
+        {
+            int width = Vector<double>.Count;
+            var sum0 = Vector<double>.Zero;
+            var sum1 = Vector<double>.Zero;
+            var sum2 = Vector<double>.Zero;
+            var sum3 = Vector<double>.Zero;
+            int i = 0;
+            for (; i <= x.Length - 4 * width; i += 4 * width)
+            {
+                sum0 += new Vector<double>(x.Slice(i)) * new Vector<double>(y.Slice(i));
+                sum1 += new Vector<double>(x.Slice(i + width)) * new Vector<double>(y.Slice(i + width));
+                sum2 += new Vector<double>(x.Slice(i + 2 * width)) * new Vector<double>(y.Slice(i + 2 * width));
+                sum3 += new Vector<double>(x.Slice(i + 3 * width)) * new Vector<double>(y.Slice(i + 3 * width));
+            }
+            for (; i <= x.Length - width; i += width)
+            {
+                sum0 += new Vector<double>(x.Slice(i)) * new Vector<double>(y.Slice(i));
+            }
+
+            double result = Vector.Sum((sum0 + sum1) + (sum2 + sum3));
+            for (; i < x.Length; i++)
+            {
+                result += x[i] * y[i];
+            }
+            return result;
+        }
+
+        // y += alpha * x
+        private static void MultiplyAdd(double alpha, ReadOnlySpan<double> x, Span<double> y)
+        {
+            var factor = new Vector<double>(alpha);
+            int i = 0;
+            for (; i <= x.Length - Vector<double>.Count; i += Vector<double>.Count)
+            {
+                (new Vector<double>(y.Slice(i)) + factor * new Vector<double>(x.Slice(i))).CopyTo(y.Slice(i));
+            }
+
+            for (; i < x.Length; i++)
+            {
+                y[i] += alpha * x[i];
+            }
         }
 
         // this += b in place
@@ -291,6 +459,82 @@ namespace NeuralNetwork
             }
         }
 
+        // A (rows x count) matrix whose column j is column(j), e.g. the samples of a mini-batch
+        internal static Matrix FromColumns(int rows, int count, Func<int, double[]> column)
+        {
+            var m = new Matrix(rows, count);
+            for (int j = 0; j < count; j++)
+            {
+                var values = column(j);
+                for (int i = 0; i < rows; i++)
+                {
+                    m._matrix[i * count + j] = values[i];
+                }
+            }
+            return m;
+        }
+
+        internal double[] Column(int j)
+        {
+            var column = new double[Rows];
+            for (int i = 0; i < Rows; i++)
+            {
+                column[i] = _matrix[i * Columns + j];
+            }
+            return column;
+        }
+
+        // this[i, j] += column[i] for every column j in place (e.g. the bias of every sample)
+        internal void AddToEachColumn(Matrix column)
+        {
+            if (column.Rows != Rows || column.Columns != 1)
+            {
+                throw new ArgumentException($"Matrix sizes do not match: {Rows}x{Columns} += {column.Rows}x{column.Columns} per column.");
+            }
+
+            for (int i = 0; i < Rows; i++)
+            {
+                double value = column._matrix[i];
+                for (int j = 0; j < Columns; j++)
+                {
+                    _matrix[i * Columns + j] += value;
+                }
+            }
+        }
+
+        // this[i] += sum_j m[i, j] in place, this is a column vector (e.g. the bias gradient
+        // summed over the samples of a mini-batch)
+        internal void AddRowSums(Matrix m)
+        {
+            if (m.Rows != Rows || Columns != 1)
+            {
+                throw new ArgumentException($"Matrix sizes do not match: {Rows}x{Columns} += row sums of {m.Rows}x{m.Columns}.");
+            }
+
+            for (int i = 0; i < Rows; i++)
+            {
+                double sum = 0.0;
+                for (int j = 0; j < m.Columns; j++)
+                {
+                    sum += m._matrix[i * m.Columns + j];
+                }
+                _matrix[i] += sum;
+            }
+        }
+
+        // this[i, j] *= factor(j) in place (e.g. per-sample weights)
+        internal void ScaleColumns(Func<int, double> factor)
+        {
+            for (int j = 0; j < Columns; j++)
+            {
+                double value = factor(j);
+                for (int i = 0; i < Rows; i++)
+                {
+                    _matrix[i * Columns + j] *= value;
+                }
+            }
+        }
+
         internal void Clear()
         {
             Array.Clear(_matrix);
@@ -299,22 +543,26 @@ namespace NeuralNetwork
         // Direct access to the storage for in-place updates (e.g. the optimizers)
         internal double[] Data { get { return _matrix; } }
 
-        // Calls row(i) for every row index, in parallel if the total work (number of
-        // multiply-adds) is large enough. The rows are independent: each call writes
-        // only its own row of the result, so no synchronization is needed.
-        private static void RunRows(int rows, long work, Action<int> row)
+        // Calls body(from, to) on consecutive ranges that cover [0, count), in parallel (one
+        // range per processor) if the total work (number of multiply-adds) reaches threshold,
+        // otherwise once for the whole range. The ranges are independent: each call writes only
+        // its own part of the result, so no synchronization is needed, and the result does
+        // not depend on how the work is split.
+        private static void RunRanges(int count, long work, long threshold, Action<int, int> body)
         {
-            if (work >= PARALLEL_THRESHOLD && rows > 1)
+            int chunks = work >= threshold ? Math.Min(count, Environment.ProcessorCount) : 1;
+            if (chunks <= 1)
             {
-                Parallel.For(0, rows, row);
+                body(0, count);
+                return;
             }
-            else
-            {
-                for (int i = 0; i < rows; i++)
-                {
-                    row(i);
-                }
-            }
+
+            // Whole cache lines (64 bytes = 8 doubles) per range, so two threads never write
+            // the same cache line of the result ("false sharing" makes the cores keep
+            // invalidating each other's copy of the line)
+            int size = ((count + chunks - 1) / chunks + 7) & ~7;
+            chunks = (count + size - 1) / size;
+            Parallel.For(0, chunks, chunk => body(chunk * size, Math.Min(count, (chunk + 1) * size)));
         }
 
         public static Matrix operator *(double scalar, Matrix b)

@@ -187,9 +187,24 @@ namespace NeuralNetwork
         // dL/da_i = -y_i / a_i the chain rule gives dL/dz_j = a_j * sum(y) - y_j. For a target
         // that sums to 1 (one-hot or a probability distribution) this is the familiar aL - y,
         // but multi-hot, all-zero or unnormalized targets need the sum(y) factor.
+        // Every column is a separate sample with its own sum(y).
         public Matrix FusedOutputGradient(Matrix outputs, Matrix targets)
         {
-            return outputs * targets.Sum() - targets;
+            var result = Matrix.Create(outputs.Rows, outputs.Columns);
+            for (int j = 0; j < outputs.Columns; j++)
+            {
+                double targetSum = 0.0;
+                for (int i = 0; i < targets.Rows; i++)
+                {
+                    targetSum += targets[i, j];
+                }
+
+                for (int i = 0; i < outputs.Rows; i++)
+                {
+                    result[i, j] = outputs[i, j] * targetSum - targets[i, j];
+                }
+            }
+            return result;
         }
     }
 }

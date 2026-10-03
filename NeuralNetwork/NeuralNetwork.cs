@@ -20,6 +20,12 @@ namespace NeuralNetwork
         // Training stops early if the epoch cost changes less than this
         const double TOLERANCE = 1e-8;
 
+        // Maximum number of samples that go through the layers at once, as the columns of
+        // one matrix (see Layer). A mini-batch is processed in chunks of this size, so a
+        // large batch (e.g. the whole training set) does not allocate huge matrices; the
+        // gradients are summed over the chunks, so the update is the same.
+        const int CHUNK_SIZE = 64;
+
         private readonly Layer _layer; // First layer of the linked layer chain
         // Non-null if the output layer receives the fused dL/dz instead of dL/da (see HasFusedOutputGradient)
         private readonly IFusedOutputLoss _fusedOutputLoss;
@@ -264,29 +270,32 @@ namespace NeuralNetwork
 
                     // Every sample adds its gradient to the layers' accumulators,
                     // the parameters are updated only once per mini-batch
-                    for (var i = batchStart; i < batchEnd; i++)
+                    for (var chunkStart = batchStart; chunkStart < batchEnd; chunkStart += CHUNK_SIZE)
                     {
-                        var (input, target) = trainingData[order[i]];
-                        double weight = weights != null ? weights[order[i]] : 1.0;
+                        var count = Math.Min(CHUNK_SIZE, batchEnd - chunkStart);
+                        var start = chunkStart;
+                        var inputs = Matrix.FromColumns(_layer.NumberOfInputs, count, j => trainingData[order[start + j]].input);
+                        var targets = Matrix.FromColumns(_layer.NetworkOutputs, count, j => trainingData[order[start + j]].target);
+                        var outputs = _layer.Forward(inputs, dropout);
 
-                        var inputs = Matrix.ConvertToMatrix(input);
-                        var output = _layer.Forward(inputs, dropout).ConvertToArray();
+                        for (var j = 0; j < count; j++)
+                        {
+                            double weight = weights != null ? weights[order[start + j]] : 1.0;
 
-                        // A diverged network gives a NaN or infinite cost, which is returned
-                        // to the caller (see note 4), not treated as an internal error
-                        cost += _lossFunction.Function(output, target) * weight;
-                        batchWeight += weight;
+                            // A diverged network gives a NaN or infinite cost, which is returned
+                            // to the caller (see note 4), not treated as an internal error
+                            cost += _lossFunction.Function(outputs.Column(j), trainingData[order[start + j]].target) * weight;
+                            batchWeight += weight;
+                        }
 
                         // The partial derivative of the error with respect to actual output,
                         // or with respect to the output pre-activation if the gradient is fused
-                        Matrix outputs = Matrix.ConvertToMatrix(output);
-                        Matrix targets = Matrix.ConvertToMatrix(target);
                         Matrix dError = _fusedOutputLoss != null
                             ? _fusedOutputLoss.FusedOutputGradient(outputs, targets)
                             : _lossFunction.Gradient(outputs, targets);
                         if (weights != null)
                         {
-                            dError = dError * weight;
+                            dError.ScaleColumns(j => weights[order[start + j]]);
                         }
                         _layer.Backpropagate(dError, _fusedOutputLoss != null);
                     }
@@ -345,10 +354,12 @@ namespace NeuralNetwork
             // and they would be added to the next update
             CheckSamples(batch, nameof(batch), "outputGradient");
 
-            foreach (var (input, outputGradient) in batch)
+            for (var chunkStart = 0; chunkStart < batch.Count; chunkStart += CHUNK_SIZE)
             {
-                _layer.Forward(Matrix.ConvertToMatrix(input));
-                _layer.Backpropagate(Matrix.ConvertToMatrix(outputGradient));
+                var count = Math.Min(CHUNK_SIZE, batch.Count - chunkStart);
+                var start = chunkStart;
+                _layer.Forward(Matrix.FromColumns(_layer.NumberOfInputs, count, j => batch[start + j].input));
+                _layer.Backpropagate(Matrix.FromColumns(_layer.NetworkOutputs, count, j => batch[start + j].outputGradient));
             }
 
             _layer.Optimize(batch.Count, gradientClipValue);

@@ -116,23 +116,54 @@ namespace NeuralNetwork
     // derivative is a full Jacobian matrix: da_i/dz_j = a_i * (delta_ij - a_j).
     internal class SoftmaxActivation : IActivation
     {
-        // Normalizes over the whole (column) vector. Subtracting the maximum does not change
-        // the result, but prevents Math.Exp from overflowing for large inputs.
+        // Normalizes every column (sample) separately. Subtracting the column's maximum does
+        // not change the result, but prevents Math.Exp from overflowing for large inputs.
         public Matrix Function(Matrix matrix)
         {
-            var maxValue = matrix.Max();
-            Matrix newMatrix = matrix.Loop(z => Math.Exp(z - maxValue));
-            var sumValue = newMatrix.Sum();
-            return newMatrix.Loop(z => z / sumValue);
+            var result = Matrix.Create(matrix.Rows, matrix.Columns);
+            for (int j = 0; j < matrix.Columns; j++)
+            {
+                double maxValue = double.MinValue;
+                for (int i = 0; i < matrix.Rows; i++)
+                {
+                    maxValue = Math.Max(maxValue, matrix[i, j]);
+                }
+
+                double sumValue = 0.0;
+                for (int i = 0; i < matrix.Rows; i++)
+                {
+                    result[i, j] = Math.Exp(matrix[i, j] - maxValue);
+                    sumValue += result[i, j];
+                }
+
+                for (int i = 0; i < matrix.Rows; i++)
+                {
+                    result[i, j] /= sumValue;
+                }
+            }
+            return result;
         }
 
         public Matrix Backward(Matrix input, Matrix output, Matrix outputError)
         {
-            // Jacobian-vector product without building the Jacobian:
+            // Jacobian-vector product without building the Jacobian, per column:
             // dL/dz_i = sum_j dL/da_j * a_j * (delta_ij - a_i)
             //         = a_i * (dL/da_i - sum_j(dL/da_j * a_j))
-            var weightedSum = (outputError * output).Sum();
-            return output * (outputError - weightedSum);
+            var result = Matrix.Create(output.Rows, output.Columns);
+            for (int j = 0; j < output.Columns; j++)
+            {
+                double weightedSum = 0.0;
+                for (int i = 0; i < output.Rows; i++)
+                {
+                    weightedSum += outputError[i, j] * output[i, j];
+                }
+
+                for (int i = 0; i < output.Rows; i++)
+                {
+                    result[i, j] = output[i, j] * (outputError[i, j] - weightedSum);
+                }
+            }
+            return result;
         }
 
         public double InitialWeight(int fanIn, int fanOut)
