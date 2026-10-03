@@ -50,6 +50,13 @@ namespace NeuralNetwork
         private Matrix _preActivationCache;
         private Matrix _outputCache;
 
+        // Incremented whenever the parameters of this layer change (Optimize, SoftUpdateFrom,
+        // SetWeightsFlattened). Forward records it next to the caches: activations computed
+        // with other weights must not be backpropagated, dL/dx would mix two parameter
+        // versions and the parameter gradients would belong to weights that no longer exist.
+        private long _parameterVersion;
+        private long _cacheVersion;
+
         // Gradients summed over the samples of the current mini-batch, cleared by Optimize
         private Matrix _dWeights;
         private Matrix _dBias;
@@ -168,6 +175,7 @@ namespace NeuralNetwork
             _preActivationCache = Matrix.Dot(_weights, inputs);
             _preActivationCache.AddToEachColumn(_bias);
             _outputCache = _activation.Function(_preActivationCache);
+            _cacheVersion = _parameterVersion;
 
             if (_next != null)
             {
@@ -227,12 +235,45 @@ namespace NeuralNetwork
         // If outputErrorIsPreActivation is true, the error passed to the output layer is
         // already dL/dz (e.g. the fused softmax + cross-entropy gradient), so the output
         // layer skips its activation derivative.
+        // Throws if there is no cached Forward call, or if the parameters changed since.
         public Matrix Backpropagate(Matrix outputError, bool outputErrorIsPreActivation = false)
+        {
+            if (outputError == null)
+            {
+                throw new ArgumentNullException(nameof(outputError));
+            }
+
+            CheckForwardCache(outputError.Columns, nameof(outputError));
+            return BackpropagateCore(outputError, outputErrorIsPreActivation);
+        }
+
+        // Checks the whole chain before any layer accumulates, so an invalid call leaves the
+        // accumulated gradients untouched
+        private void CheckForwardCache(int columns, string paramName)
+        {
+            for (var layer = this; layer != null; layer = layer._next)
+            {
+                if (layer._inputCache == null)
+                {
+                    throw new InvalidOperationException("Backpropagate needs a preceding Forward call.");
+                }
+                if (layer._cacheVersion != layer._parameterVersion)
+                {
+                    throw new InvalidOperationException("The parameters changed since the last Forward call, its cached activations are stale.");
+                }
+                if (layer._inputCache.Columns != columns)
+                {
+                    throw new ArgumentException($"Expected {layer._inputCache.Columns} columns (one per sample of the last Forward call), got {columns}.", paramName);
+                }
+            }
+        }
+
+        private Matrix BackpropagateCore(Matrix outputError, bool outputErrorIsPreActivation)
         {
             if (_next != null)
             {
                 // The next layer returns the error with respect to its input, i.e. this layer's output
-                outputError = _next.Backpropagate(outputError, outputErrorIsPreActivation);
+                outputError = _next.BackpropagateCore(outputError, outputErrorIsPreActivation);
 
                 // The forward pass multiplied the output by the mask, so the gradient is
                 // multiplied by it as well (dropped nodes get no gradient)
@@ -258,6 +299,53 @@ namespace NeuralNetwork
             // dL/dx = WT * deltas, without allocating the transpose
             // dL/dx_j = sum_i W[i, j] * deltas_i: input j reaches every node i through W[i, j]
             return Matrix.DotTransposeA(_weights, deltas);
+        }
+
+        // The cached values of the last Forward call of this and all following layers, so
+        // that several forward passes (e.g. the chunks of a large batch) can be
+        // backpropagated later, even if other passes ran in between. Forward allocates new
+        // cache matrices every time, so a captured cache is never overwritten.
+        internal sealed class ForwardCache
+        {
+            internal readonly List<(Layer layer, Matrix input, Matrix preActivation, Matrix output, Matrix dropoutMask, long version)> Entries = new();
+        }
+
+        internal ForwardCache CaptureForwardCache()
+        {
+            var cache = new ForwardCache();
+            for (var layer = this; layer != null; layer = layer._next)
+            {
+                cache.Entries.Add((layer, layer._inputCache, layer._preActivationCache, layer._outputCache, layer._dropoutMask, layer._cacheVersion));
+            }
+            return cache;
+        }
+
+        // Makes a captured cache the cache of the last Forward call again. Its parameter
+        // version comes with it, so Backpropagate still rejects it if the weights changed.
+        internal void RestoreForwardCache(ForwardCache cache)
+        {
+            var layer = this;
+            foreach (var entry in cache.Entries)
+            {
+                if (layer != entry.layer)
+                {
+                    throw new ArgumentException("The cache belongs to another chain of layers.", nameof(cache));
+                }
+                layer = layer._next;
+            }
+            if (layer != null)
+            {
+                throw new ArgumentException("The cache belongs to another chain of layers.", nameof(cache));
+            }
+
+            foreach (var entry in cache.Entries)
+            {
+                entry.layer._inputCache = entry.input;
+                entry.layer._preActivationCache = entry.preActivation;
+                entry.layer._outputCache = entry.output;
+                entry.layer._dropoutMask = entry.dropoutMask;
+                entry.layer._cacheVersion = entry.version;
+            }
         }
 
         // Updates the parameters of this and all following layers with the gradients
@@ -310,6 +398,7 @@ namespace NeuralNetwork
             ToMean(_dBias, batchSize, gradientClipValue);
 
             _optimizer.OneStep(ref _weights, ref _bias, _dWeights, _dBias);
+            _parameterVersion++;
 
             ClearOwnGradients();
 
@@ -380,6 +469,16 @@ namespace NeuralNetwork
             foreach (var (targetBlock, sourceBlock) in ParameterBlocks().Zip(source.ParameterBlocks()))
             {
                 SoftUpdate(targetBlock, sourceBlock, tau);
+            }
+            MarkParametersChanged();
+        }
+
+        // For the changes that write the parameter blocks of the whole chain directly
+        private void MarkParametersChanged()
+        {
+            for (var layer = this; layer != null; layer = layer._next)
+            {
+                layer._parameterVersion++;
             }
         }
 
@@ -462,6 +561,7 @@ namespace NeuralNetwork
                 Array.Copy(weights, offset, block, 0, block.Length);
                 offset += block.Length;
             }
+            MarkParametersChanged();
         }
     }
 }
