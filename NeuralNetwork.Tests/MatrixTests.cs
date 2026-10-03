@@ -1,4 +1,4 @@
-namespace NeuralNetwork.Tests
+﻿namespace NeuralNetwork.Tests
 {
     public class MatrixTests
     {
@@ -8,7 +8,7 @@ namespace NeuralNetwork.Tests
             return Matrix.Create(rows, cols).Initialize(() => random.NextDouble() * 2 - 1);
         }
 
-        static void AssertSame(Matrix expected, Matrix actual)
+        static void AssertClose(Matrix expected, Matrix actual)
         {
             Assert.Equal(expected.Rows, actual.Rows);
             Assert.Equal(expected.Columns, actual.Columns);
@@ -16,8 +16,9 @@ namespace NeuralNetwork.Tests
             {
                 for (int j = 0; j < expected.Columns; j++)
                 {
-                    // Same summation order, so the results must be bitwise identical
-                    Assert.Equal(expected[i, j], actual[i, j]);
+                    // The SIMD dot product sums in a different order than the row-wise
+                    // multiply-add, so only the last bits may differ
+                    Assert.Equal(expected[i, j], actual[i, j], 1e-12 * Math.Max(1.0, Math.Abs(expected[i, j])));
                 }
             }
         }
@@ -33,7 +34,7 @@ namespace NeuralNetwork.Tests
             var a = Random(rows, cols, 1);
             var b = Random(rows, bColumns, 2);
 
-            AssertSame(Matrix.Dot(a.Transpose(), b), Matrix.DotTransposeA(a, b));
+            AssertClose(Matrix.Dot(a.Transpose(), b), Matrix.DotTransposeA(a, b));
         }
 
         [Theory]
@@ -49,14 +50,17 @@ namespace NeuralNetwork.Tests
 
             target.AddDotTransposeB(a, b);
 
-            AssertSame(expected, target);
+            AssertClose(expected, target);
         }
 
-        [Fact]
-        public void DotMatchesNaiveProduct()
+        // A column vector uses the SIMD dot product, more columns the row-wise multiply-add
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void DotMatchesNaiveProduct(int bColumns)
         {
             var a = Random(300, 250, 1);
-            var b = Random(250, 2, 2);
+            var b = Random(250, bColumns, 2);
 
             var product = Matrix.Dot(a, b);
 
@@ -69,7 +73,7 @@ namespace NeuralNetwork.Tests
                     {
                         sum += a[i, k] * b[k, j];
                     }
-                    Assert.Equal(sum, product[i, j]);
+                    Assert.Equal(sum, product[i, j], 1e-12 * Math.Max(1.0, Math.Abs(sum)));
                 }
             }
         }
@@ -82,10 +86,10 @@ namespace NeuralNetwork.Tests
             var expected = a + b;
 
             a.AddInPlace(b);
-            AssertSame(expected, a);
+            AssertClose(expected, a);
 
             a.Clear();
-            AssertSame(Matrix.Create(4, 3), a);
+            AssertClose(Matrix.Create(4, 3), a);
         }
 
         [Fact]

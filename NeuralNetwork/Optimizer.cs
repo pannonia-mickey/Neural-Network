@@ -1,7 +1,13 @@
 ﻿using System;
+using System.Numerics;
+using System.Threading.Tasks;
 
 namespace NeuralNetwork
 {
+    // The Update loops below process Vector<double>.Count parameters at once (SIMD), then
+    // the rest one by one. Every element is computed with the same operations in the same
+    // order as the scalar loop, so the result is identical.
+    //
     // Background: the optimizer turns the gradient g = dL/dw into a parameter update. The
     // gradient points to where the loss increases fastest, so every optimizer steps
     // against it; they differ in how the step is sized:
@@ -113,13 +119,32 @@ namespace NeuralNetwork
 
         public virtual void OneStep(ref Matrix weights, ref Matrix bias, Matrix dWeights, Matrix dBias)
         {
-            Update(weights.Data, dWeights.Data, _weightState);
-            Update(bias.Data, dBias.Data, _biasState);
+            UpdateAll(weights.Data, dWeights.Data, _weightState);
+            UpdateAll(bias.Data, dBias.Data, _biasState);
         }
 
-        // Updates one parameter w in place with its gradient g. state holds the slots that
-        // belong to this parameter, with the same shape as w.
-        protected abstract void Update(double[] w, double[] g, Matrix[] state);
+        // Updates w[from..to) in place with its gradient g. state holds the slots that belong
+        // to this parameter, with the same shape as w. Every element is updated independently.
+        protected abstract void Update(double[] w, double[] g, Matrix[] state, int from, int to);
+
+        // An update reads and writes several values per parameter (w, g and the state) and
+        // does little arithmetic, so a large layer is limited by the memory bandwidth of a
+        // single core. Splitting it into ranges uses several cores; the elements are
+        // independent, so the result is the same.
+        private void UpdateAll(double[] w, double[] g, Matrix[] state)
+        {
+            const int PARALLEL_THRESHOLD = 1 << 16;
+            if (w.Length < PARALLEL_THRESHOLD)
+            {
+                Update(w, g, state, 0, w.Length);
+                return;
+            }
+
+            int chunks = Environment.ProcessorCount;
+            int size = ((w.Length + chunks - 1) / chunks + 7) & ~7; // whole cache lines
+            chunks = (w.Length + size - 1) / size;
+            Parallel.For(0, chunks, chunk => Update(w, g, state, chunk * size, Math.Min(w.Length, (chunk + 1) * size)));
+        }
 
         // Copies the scalar fields and deep copies the state
         public IOptimizer Clone()
@@ -138,9 +163,14 @@ namespace NeuralNetwork
         }
 
         // In place, same arithmetic as w -= learningRate * g
-        protected override void Update(double[] w, double[] g, Matrix[] state)
+        protected override void Update(double[] w, double[] g, Matrix[] state, int from, int to)
         {
-            for (int i = 0; i < w.Length; i++)
+            int i = from;
+            for (; i <= to - Vector<double>.Count; i += Vector<double>.Count)
+            {
+                (new Vector<double>(w, i) - new Vector<double>(g, i) * _learningRate).CopyTo(w, i);
+            }
+            for (; i < to; i++)
             {
                 w[i] -= g[i] * _learningRate;
             }
@@ -159,10 +189,17 @@ namespace NeuralNetwork
         }
 
         // In place, same arithmetic as v = MOMENTUM * v + learningRate * g; w -= v
-        protected override void Update(double[] w, double[] g, Matrix[] state)
+        protected override void Update(double[] w, double[] g, Matrix[] state, int from, int to)
         {
             var v = state[0].Data;
-            for (int i = 0; i < w.Length; i++)
+            int i = from;
+            for (; i <= to - Vector<double>.Count; i += Vector<double>.Count)
+            {
+                var vi = new Vector<double>(v, i) * MOMENTUM + new Vector<double>(g, i) * _learningRate;
+                vi.CopyTo(v, i);
+                (new Vector<double>(w, i) - vi).CopyTo(w, i);
+            }
+            for (; i < to; i++)
             {
                 v[i] = v[i] * MOMENTUM + g[i] * _learningRate;
                 w[i] -= v[i];
@@ -184,10 +221,18 @@ namespace NeuralNetwork
         }
 
         // In place, same arithmetic as acc += g * g; w -= learningRate * g / (sqrt(acc) + EPSILON)
-        protected override void Update(double[] w, double[] g, Matrix[] state)
+        protected override void Update(double[] w, double[] g, Matrix[] state, int from, int to)
         {
             var acc = state[0].Data;
-            for (int i = 0; i < w.Length; i++)
+            int i = from;
+            for (; i <= to - Vector<double>.Count; i += Vector<double>.Count)
+            {
+                var gi = new Vector<double>(g, i);
+                var acci = new Vector<double>(acc, i) + gi * gi;
+                acci.CopyTo(acc, i);
+                (new Vector<double>(w, i) - _learningRate * gi / (Vector.SquareRoot(acci) + new Vector<double>(EPSILON))).CopyTo(w, i);
+            }
+            for (; i < to; i++)
             {
                 acc[i] += g[i] * g[i];
                 w[i] -= _learningRate * g[i] / (Math.Sqrt(acc[i]) + EPSILON);
@@ -241,11 +286,21 @@ namespace NeuralNetwork
         // In place. The moment estimates decay with the constant beta factors:
         // m = BETA1 * m + (1 - BETA1) * g; v = BETA2 * v + (1 - BETA2) * g * g;
         // w -= alpha * m / (sqrt(v) + EPSILON)
-        protected override void Update(double[] w, double[] g, Matrix[] state)
+        protected override void Update(double[] w, double[] g, Matrix[] state, int from, int to)
         {
             var m = state[0].Data;
             var v = state[1].Data;
-            for (int i = 0; i < w.Length; i++)
+            int i = from;
+            for (; i <= to - Vector<double>.Count; i += Vector<double>.Count)
+            {
+                var gi = new Vector<double>(g, i);
+                var mi = new Vector<double>(m, i) * BETA1 + gi * (1.0 - BETA1);
+                var vi = new Vector<double>(v, i) * BETA2 + gi * (1.0 - BETA2) * gi;
+                mi.CopyTo(m, i);
+                vi.CopyTo(v, i);
+                (new Vector<double>(w, i) - mi * _alpha / (Vector.SquareRoot(vi) + new Vector<double>(EPSILON))).CopyTo(w, i);
+            }
+            for (; i < to; i++)
             {
                 m[i] = m[i] * BETA1 + g[i] * (1.0 - BETA1);
                 v[i] = v[i] * BETA2 + g[i] * (1.0 - BETA2) * g[i];
