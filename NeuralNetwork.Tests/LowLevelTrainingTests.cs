@@ -285,6 +285,31 @@ namespace NeuralNetwork.Tests
         }
 
         [Fact]
+        public void TheSharedLayersKeepTheAccumulatedSampleCount()
+        {
+            var layer = new Layer(2, ActivationType.TANH, 3).AddLayer(ActivationType.SOFTMAX, 2);
+            var network = new NN(layer, LossType.MULTICLASS_CROSS_ENTROPY, OptimizerType.ADAM, 0.01);
+            var other = new NN(layer, LossType.MULTICLASS_CROSS_ENTROPY, OptimizerType.ADAM, 0.01);
+            var reference = other.Clone();
+
+            // Gradients backpropagated through one network can be applied through the other
+            network.ForwardTraining(Inputs);
+            network.Backpropagate(OutputGradients);
+            other.ApplyGradients();
+            reference.TrainOnGradients(Batch());
+            AssertSameValues(reference.GetWeightsFlattened(), other.GetWeightsFlattened());
+
+            // A step through the other network consumes the gradients, so a second step would
+            // move Adam's weights on zero gradients
+            network.ForwardTraining(Inputs);
+            network.Backpropagate(OutputGradients);
+            other.TrainOnGradients(Batch());
+            var weights = other.GetWeightsFlattened();
+            Assert.Throws<InvalidOperationException>(() => network.ApplyGradients());
+            AssertSameValues(weights, network.GetWeightsFlattened());
+        }
+
+        [Fact]
         public void OtherForwardPassesDoNotChangeTheBackpropagation()
         {
             RandomGen.SetSeed(5);
@@ -389,6 +414,13 @@ namespace NeuralNetwork.Tests
             network.Backpropagate(OutputGradients);
             network.Train(TestHelpers.XorOneHot, 1);
             reference.Train(TestHelpers.XorOneHot, 1);
+            AssertSameValues(reference.GetWeightsFlattened(), network.GetWeightsFlattened());
+
+            // Even an empty batch drops them
+            network.ForwardTraining(Inputs);
+            network.Backpropagate(OutputGradients);
+            network.TrainOnGradients(new List<(double[] input, double[] outputGradient)>());
+            Assert.Throws<InvalidOperationException>(() => network.ApplyGradients());
             AssertSameValues(reference.GetWeightsFlattened(), network.GetWeightsFlattened());
         }
 
