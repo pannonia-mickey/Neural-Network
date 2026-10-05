@@ -1,54 +1,26 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Numerics;
 
 namespace NeuralNetwork
 {
-    // A fully connected layer. The layers form a singly linked list through _next, so the
-    // first layer represents the whole network: Forward, Backpropagate, Optimize etc.
+    // The base of all layer types. The layers form a singly linked list through _next, so
+    // the first layer represents the whole network: Forward, Backpropagate, Optimize etc.
     // recurse into the following layers.
-    // The samples are column vectors: the layer computes a = f(W * x + b), where W is
-    // (outputs x inputs), x is (inputs x 1) and b is (outputs x 1). A mini-batch of B
-    // samples is processed at once as an (inputs x B) matrix X, one sample per column:
-    // Z = W * X + b (b added to every column). Every column gives the same result as a
-    // separate pass, but each weight is loaded from memory once for all B samples instead
-    // of once per sample, which is what makes the matrix products fast.
+    // This class owns what is the same for every layer type: the chain, dropout between the
+    // layers, the parameter versioning that guards the cached activations, the sample count
+    // and everything that walks the parameters (Polyak averaging, flattened weights). A
+    // concrete layer (see DenseLayer) implements only its own math through the
+    // private protected hooks: ForwardCore, BackwardCore, its parameters and its cache.
     //
-    // Background: each row i of W belongs to one node ("neuron") of the layer. The node
-    // computes a weighted sum of all inputs plus its bias, z_i = sum_j W[i, j] * x_j + b_i,
-    // and passes it through the activation function, a_i = f(z_i). "Fully connected"
-    // (dense) means every node sees every input. W[i, j] is the strength of the connection
-    // from input j to node i, the bias shifts the threshold where the node becomes active.
-    // The weights and biases are the parameters the network learns.
-    //
-    // Training a layer has two passes:
-    // - Forward: compute and cache x, z and a, the backward pass needs them.
-    // - Backward (backpropagation): given dL/da, the derivative of the loss L with respect
-    //   to this layer's output, apply the chain rule to get
-    //     dL/dz = dL/da * f'(z)        ("deltas", the error of each node)
-    //     dL/dW = dL/dz * xT           (each weight W[i, j] scales x_j into z_i)
-    //     dL/db = dL/dz                (the bias is added to z directly)
-    //     dL/dx = WT * dL/dz           (x_j feeds every node, so its errors are summed)
-    //   dL/dx is the dL/da of the previous layer, so the error flows back through the
-    //   network one layer at a time. The parameter gradients tell the optimizer in which
-    //   direction to change W and b to reduce the loss.
-    public class Layer
+    // A mini-batch is one matrix with one sample per column, every layer maps an
+    // (NumberOfInputs x B) matrix to a (NumberOfOutputs x B) matrix.
+    public abstract class Layer
     {
-        public int NumberOfInputs { get { return _weights.Columns; } }
-        public int NumberOfOutputs { get { return _weights.Rows; } }
+        public abstract int NumberOfInputs { get; }
+        public abstract int NumberOfOutputs { get; }
 
-        private Matrix _weights;
-        private Matrix _bias;
         private Layer _next; // null for the output layer
-
-        private readonly ActivationType _activationType;
-        private readonly IActivation _activation;
-
-        // Values of the last Forward call (x, z = W * x + b, a = f(z)), needed by Backpropagate
-        private Matrix _inputCache;
-        private Matrix _preActivationCache;
-        private Matrix _outputCache;
 
         // Incremented whenever the parameters of this layer change (Optimize, SoftUpdateFrom,
         // SetWeightsFlattened). Forward records it next to the caches: activations computed
@@ -56,10 +28,6 @@ namespace NeuralNetwork
         // versions and the parameter gradients would belong to weights that no longer exist.
         private long _parameterVersion;
         private long _cacheVersion;
-
-        // Gradients summed over the samples of the current mini-batch, cleared by Optimize
-        private Matrix _dWeights;
-        private Matrix _dBias;
 
         // Number of samples Backpropagate accumulated through this layer as the entry of the
         // chain since the gradients were last cleared. It lives next to the accumulators, so
@@ -74,97 +42,59 @@ namespace NeuralNetwork
         // training many thinned networks that share their weights; inference (Forward without
         // dropout) uses the full network, which approximates averaging them.
         private Matrix _dropoutMask;
-        private IOptimizer _optimizer;
 
-        public Layer(int numberOfInputs, ActivationType activationType, int numberOfOutputs)
-            : this(CreateWeights(numberOfInputs, numberOfOutputs), Matrix.Create(numberOfOutputs, 1), activationType,
-                   OptimizerFactory.Get(OptimizerType.SGD, numberOfInputs, numberOfOutputs), null)
+        // Only the layers of this assembly can derive from Layer, the hooks are not a public contract
+        private protected Layer(Layer next)
         {
-            Initialize();
+            _next = next;
         }
 
-        // Checks the layer size before the constructor chain allocates anything
-        private static Matrix CreateWeights(int numberOfInputs, int numberOfOutputs)
-        {
-            if (numberOfInputs <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(numberOfInputs), numberOfInputs, "Number of inputs must be positive.");
-            }
-            if (numberOfOutputs <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(numberOfOutputs), numberOfOutputs, "Number of outputs must be positive.");
-            }
-
-            return Matrix.Create(numberOfOutputs, numberOfInputs);
-        }
-
-        // Appends a new layer to the end of the chain. Its number of inputs is the number of
-        // outputs of the current last layer. Returns the FIRST layer (this), so the calls
-        // can be chained: new Layer(...).AddLayer(...).AddLayer(...)
+        // Appends a new dense layer to the end of the chain. Its number of inputs is the
+        // number of outputs of the current last layer. Returns the FIRST layer (this), so
+        // the calls can be chained: new DenseLayer(...).AddLayer(...).AddLayer(...)
         public Layer AddLayer(ActivationType activationType, int numberOfOutputs)
         {
-            if (_next != null)
+            var last = this;
+            while (last._next != null)
             {
-                _next.AddLayer(activationType, numberOfOutputs);
+                last = last._next;
             }
-            else
-            {
-                _next = new Layer(NumberOfOutputs, activationType, numberOfOutputs);
-            }
+            last._next = new DenseLayer(last.NumberOfOutputs, activationType, numberOfOutputs);
 
             return this;
         }
 
-        // Used by the public constructor, Clone and the deserialization
-        protected internal Layer(Matrix weights, Matrix bias, ActivationType activationType, IOptimizer optimizer, Layer next)
-        {
-            _weights = weights;
-            _bias = bias;
-            _activationType = activationType;
-            _activation = ActivationFactory.Get(activationType);
-            _optimizer = optimizer;
-            _next = next;
-
-            // Matrix.Create zero-fills, so the accumulators start empty
-            _dWeights = Matrix.Create(_weights.Rows, _weights.Columns);
-            _dBias = Matrix.Create(_bias.Rows, _bias.Columns);
-        }
-
         public Layer Clone()
         {
-            Layer next = null;
-            if (_next != null)
-            {
-                next = _next.Clone();
-            }
-            return new Layer(_weights.Clone(), _bias.Clone(), _activationType, _optimizer.Clone(), next);
+            var clone = CloneCore();
+            clone._next = _next?.Clone();
+            return clone;
         }
 
-        // The activation picks the weight distribution (see IActivation.InitialWeight),
-        // the biases start at zero
-        private void Initialize()
-        {
-            _weights.Initialize(() => _activation.InitialWeight(NumberOfInputs, NumberOfOutputs));
-            _bias.Initialize(Initializer.Zero);
-        }
+        // A copy of this layer alone (parameters and optimizer state, no caches), not linked to a next layer
+        private protected abstract Layer CloneCore();
 
         public void SetOptimizer(OptimizerType optimizerType, double? learningRate = null)
         {
-            _optimizer = OptimizerFactory.Get(optimizerType, NumberOfInputs, NumberOfOutputs, learningRate);
+            SetOptimizerCore(optimizerType, learningRate);
             if (_next != null)
             {
                 _next.SetOptimizer(optimizerType, learningRate);
             }
         }
 
+        private protected abstract void SetOptimizerCore(OptimizerType optimizerType, double? learningRate);
+
         public void ResetOptimizer()
         {
-            _optimizer.Reset();
+            ResetOptimizerCore();
             if (_next != null)
             {
                 _next.ResetOptimizer();
             }
         }
+
+        private protected abstract void ResetOptimizerCore();
 
         // Runs this and all following layers and returns the output of the last layer.
         // inputs: (NumberOfInputs x B), one sample per column.
@@ -176,18 +106,16 @@ namespace NeuralNetwork
                 throw new ArgumentOutOfRangeException(nameof(dropout), dropout, "Dropout must be in the range [0, 1).");
             }
 
-            _inputCache = inputs;
-            _preActivationCache = Matrix.Dot(_weights, inputs);
-            _preActivationCache.AddToEachColumn(_bias);
-            _outputCache = _activation.Function(_preActivationCache);
+            // ForwardCore caches what its backward pass needs and returns the unmasked output
+            Matrix unmasked = ForwardCore(inputs);
             _cacheVersion = _parameterVersion;
 
             if (_next != null)
             {
                 // Dropout some nodes only if the layer is not the output layer.
-                // The output cache keeps the unmasked activations for the gradient.
+                // The cache keeps the unmasked activations for the gradient.
 
-                Matrix outputs = _outputCache;
+                Matrix outputs = unmasked;
 
                 if (dropout > 0.0)
                 {
@@ -198,7 +126,7 @@ namespace NeuralNetwork
                     // Every sample (column) gets its own mask
                     _dropoutMask = Matrix.Create(NumberOfOutputs, inputs.Columns);
                     _dropoutMask.Initialize(() => RandomGen.NextDouble() < dropout ? 0.0 : (1.0 / (1.0 - dropout)));
-                    outputs = _outputCache * _dropoutMask;
+                    outputs = unmasked * _dropoutMask;
                 }
                 else
                 {
@@ -208,23 +136,28 @@ namespace NeuralNetwork
                 return _next.Forward(outputs, dropout);
             }
 
-            return _outputCache;
+            return unmasked;
         }
+
+        // Computes this layer alone: caches the values the backward pass needs and returns
+        // the (NumberOfOutputs x B) output
+        private protected abstract Matrix ForwardCore(Matrix inputs);
+
+        // The number of samples (columns) of the cached Forward call, null before the first one
+        private protected abstract int? CachedSamples { get; }
+
+        // The activation of this layer, null if it has none. The output layer's activation
+        // decides whether the loss can use a fused gradient.
+        private protected abstract IActivation OwnActivation { get; }
 
         internal IActivation OutputActivation
         {
-            get { return _next != null ? _next.OutputActivation : _activation; }
+            get { return _next != null ? _next.OutputActivation : OwnActivation; }
         }
 
-        // For the serialization
-        internal ActivationType ActivationType { get { return _activationType; } }
-        internal Matrix Weights { get { return _weights; } }
-        internal Matrix Bias { get { return _bias; } }
+        // For the serialization and tests
         internal Layer Next { get { return _next; } }
-
-        // For tests
         internal Matrix DropoutMask { get { return _dropoutMask; } }
-        internal IOptimizer Optimizer { get { return _optimizer; } }
 
         // Number of outputs of the last layer
         internal int NetworkOutputs
@@ -262,7 +195,8 @@ namespace NeuralNetwork
         {
             for (var layer = this; layer != null; layer = layer._next)
             {
-                if (layer._inputCache == null)
+                var cachedSamples = layer.CachedSamples;
+                if (cachedSamples == null)
                 {
                     throw new InvalidOperationException("Backpropagate needs a preceding Forward call.");
                 }
@@ -270,9 +204,9 @@ namespace NeuralNetwork
                 {
                     throw new InvalidOperationException("The parameters changed since the last Forward call, its cached activations are stale.");
                 }
-                if (layer._inputCache.Columns != columns)
+                if (cachedSamples != columns)
                 {
-                    throw new ArgumentException($"Expected {layer._inputCache.Columns} columns (one per sample of the last Forward call), got {columns}.", paramName);
+                    throw new ArgumentException($"Expected {cachedSamples} columns (one per sample of the last Forward call), got {columns}.", paramName);
                 }
             }
         }
@@ -292,23 +226,13 @@ namespace NeuralNetwork
                 }
             }
 
-            // deltas = dL/dz, the error with respect to this layer's pre-activation
-            Matrix deltas = (_next == null && outputErrorIsPreActivation)
-                ? outputError
-                : _activation.Backward(_preActivationCache, _outputCache, outputError);
-            
-            // Accumulate the gradients in place: dW += deltas * inputsT, dB += deltas
-            // For one sample deltas * inputsT is an outer product: dL/dW[i, j] = deltas_i * x_j,
-            // a weight changes the loss in proportion to its node's error and the input it
-            // multiplies. For a mini-batch the same product sums these over the samples
-            // (columns), and the bias gradient is the row sum of the deltas.
-            _dWeights.AddDotTransposeB(deltas, _inputCache);
-            _dBias.AddRowSums(deltas);
-
-            // dL/dx = WT * deltas, without allocating the transpose
-            // dL/dx_j = sum_i W[i, j] * deltas_i: input j reaches every node i through W[i, j]
-            return Matrix.DotTransposeA(_weights, deltas);
+            return BackwardCore(outputError, _next == null && outputErrorIsPreActivation);
         }
+
+        // Backward pass of this layer alone: accumulates the parameter gradients (summed
+        // over the columns) and returns dL/dx. outputError is dL/da, or dL/dz if
+        // outputErrorIsPreActivation is true (only the output layer receives that).
+        private protected abstract Matrix BackwardCore(Matrix outputError, bool outputErrorIsPreActivation);
 
         // The cached values of the last Forward call of this and all following layers, so
         // that several forward passes (e.g. the chunks of a large batch) can be
@@ -316,7 +240,7 @@ namespace NeuralNetwork
         // cache matrices every time, so a captured cache is never overwritten.
         internal sealed class ForwardCache
         {
-            internal readonly List<(Layer layer, Matrix input, Matrix preActivation, Matrix output, Matrix dropoutMask, long version)> Entries = new();
+            internal readonly List<(Layer layer, object cache, Matrix dropoutMask, long version)> Entries = new();
         }
 
         internal ForwardCache CaptureForwardCache()
@@ -324,7 +248,7 @@ namespace NeuralNetwork
             var cache = new ForwardCache();
             for (var layer = this; layer != null; layer = layer._next)
             {
-                cache.Entries.Add((layer, layer._inputCache, layer._preActivationCache, layer._outputCache, layer._dropoutMask, layer._cacheVersion));
+                cache.Entries.Add((layer, layer.CaptureCache(), layer._dropoutMask, layer._cacheVersion));
             }
             return cache;
         }
@@ -349,13 +273,17 @@ namespace NeuralNetwork
 
             foreach (var entry in cache.Entries)
             {
-                entry.layer._inputCache = entry.input;
-                entry.layer._preActivationCache = entry.preActivation;
-                entry.layer._outputCache = entry.output;
+                entry.layer.RestoreCache(entry.cache);
                 entry.layer._dropoutMask = entry.dropoutMask;
                 entry.layer._cacheVersion = entry.version;
             }
         }
+
+        // The values ForwardCore cached, as an opaque object for CaptureForwardCache
+        private protected abstract object CaptureCache();
+
+        // Makes the object returned by CaptureCache the cache of this layer again
+        private protected abstract void RestoreCache(object cache);
 
         // Updates the parameters of this and all following layers with the gradients
         // accumulated since the last call, then clears the accumulators
@@ -371,8 +299,17 @@ namespace NeuralNetwork
             Guard.PositiveFinite(batchSize, nameof(batchSize), "Batch size must be positive and finite.");
             CheckClipValue(gradientClipValue);
 
-            OptimizeCore(batchSize, gradientClipValue);
+            for (var layer = this; layer != null; layer = layer._next)
+            {
+                layer.OptimizeCore(batchSize, gradientClipValue);
+                layer._parameterVersion++;
+                layer.ClearAccumulators();
+            }
         }
+
+        // Steps the parameters of this layer alone with its accumulated gradients (sums over
+        // the samples, divided by batchSize here). The caller clears the accumulators after it.
+        private protected abstract void OptimizeCore(double batchSize, double gradientClipValue);
 
         internal static void CheckClipValue(double gradientClipValue)
         {
@@ -385,65 +322,17 @@ namespace NeuralNetwork
         {
             for (var layer = this; layer != null; layer = layer._next)
             {
-                layer.ClearOwnGradients();
+                layer.ClearAccumulators();
             }
         }
 
-        private void ClearOwnGradients()
+        private void ClearAccumulators()
         {
-            _dWeights.Clear();
-            _dBias.Clear();
+            ClearOwnGradients();
             _accumulatedSamples = 0;
         }
 
-        private void OptimizeCore(double batchSize, double gradientClipValue)
-        {
-            // The accumulated gradients are sums, dividing by the batch size gives the mean.
-            // The mean keeps the step size independent of the batch size, so the same
-            // learning rate works for any batch size.
-            // The accumulators are cleared right after the step, so they are turned into the
-            // mean (and clipped) in place instead of allocating new matrices. The optimizers
-            // only read the gradients during OneStep and never keep a reference to them.
-            ToMean(_dWeights, batchSize, gradientClipValue);
-            ToMean(_dBias, batchSize, gradientClipValue);
-
-            _optimizer.OneStep(ref _weights, ref _bias, _dWeights, _dBias);
-            _parameterVersion++;
-
-            ClearOwnGradients();
-
-            if (_next != null)
-            {
-                _next.OptimizeCore(batchSize, gradientClipValue);
-            }
-        }
-
-        // In place: divides by batchSize and, if clipValue is positive, clips to
-        // [-clipValue, clipValue], in one pass
-        private static void ToMean(Matrix sum, double batchSize, double clipValue)
-        {
-            var data = sum.Data;
-            if (clipValue > 0.0)
-            {
-                for (int i = 0; i < data.Length; i++)
-                {
-                    data[i] = Math.Clamp(data[i] / batchSize, -clipValue, clipValue);
-                }
-            }
-            else
-            {
-                // SIMD division gives the same result as the scalar one
-                int i = 0;
-                for (; i <= data.Length - Vector<double>.Count; i += Vector<double>.Count)
-                {
-                    (new Vector<double>(data, i) / batchSize).CopyTo(data, i);
-                }
-                for (; i < data.Length; i++)
-                {
-                    data[i] /= batchSize;
-                }
-            }
-        }
+        private protected abstract void ClearOwnGradients();
 
         // Polyak averaging: moves the parameters of this and all following layers towards the
         // source by tau (0 < tau <= 1), w = tau * wSource + (1 - tau) * w. Used for slowly
@@ -466,7 +355,7 @@ namespace NeuralNetwork
             Layer from = source;
             for (; target != null && from != null; target = target._next, from = from._next)
             {
-                if (from.NumberOfInputs != target.NumberOfInputs || from.NumberOfOutputs != target.NumberOfOutputs || from._activationType != target._activationType)
+                if (!target.HasSameArchitectureAs(from))
                 {
                     throw new ArgumentException("The source network has a different architecture.", nameof(source));
                 }
@@ -482,6 +371,10 @@ namespace NeuralNetwork
             }
             MarkParametersChanged();
         }
+
+        // True if the other layer has the same type, sizes and activation, i.e. its
+        // parameter blocks have the same layout as this layer's
+        private protected abstract bool HasSameArchitectureAs(Layer other);
 
         // For the changes that write the parameter blocks of the whole chain directly
         private void MarkParametersChanged()
@@ -501,16 +394,22 @@ namespace NeuralNetwork
         }
 
         // The storage of the parameters of this and all following layers, in the flattened
-        // layout: per layer the weights row by row, then the bias. The flattened weights and
+        // layout: per layer its OwnParameterBlocks. The flattened weights and
         // SoftUpdateFrom all walk the parameters through this, so the layout is defined once.
         private IEnumerable<double[]> ParameterBlocks()
         {
             for (Layer layer = this; layer != null; layer = layer._next)
             {
-                yield return layer._weights.Data;
-                yield return layer._bias.Data;
+                foreach (var block in layer.OwnParameterBlocks())
+                {
+                    yield return block;
+                }
             }
         }
+
+        // The parameter arrays of this layer alone (none for a layer without parameters).
+        // The arrays are the live storage, not copies.
+        private protected abstract IEnumerable<double[]> OwnParameterBlocks();
 
         // Appends the parameters of this and all following layers (see ParameterBlocks)
         public void GetWeightsFlattened(List<double> buffer)

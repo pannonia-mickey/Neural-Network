@@ -37,7 +37,7 @@ using NeuralNetwork;
 
 // 2 inputs -> 4 -> 8 -> 2 outputs
 var network = new NeuralNetwork.NeuralNetwork(
-    new Layer(2, ActivationType.LEAKY_RELU, 4)
+    new DenseLayer(2, ActivationType.LEAKY_RELU, 4)
         .AddLayer(ActivationType.LEAKY_RELU, 8)
         .AddLayer(ActivationType.SOFTMAX, 2),
     LossType.MULTICLASS_CROSS_ENTROPY,
@@ -79,7 +79,8 @@ The default learning rate is 0.001 for Adam and 0.075 for the other optimizers.
 | Path | Contents |
 |---|---|
 | `NeuralNetwork/NeuralNetwork.cs` | Network API: training loops, prediction, saving and loading, RL helpers |
-| `NeuralNetwork/Layer.cs` | Fully connected layer, forward pass and backpropagation, dropout |
+| `NeuralNetwork/Layer.cs` | Abstract layer base: the layer chain, dropout, cache and parameter bookkeeping |
+| `NeuralNetwork/DenseLayer.cs` | Fully connected layer, forward pass and backpropagation |
 | `NeuralNetwork/Matrix.cs` | Row-major matrix type; large products run in parallel |
 | `NeuralNetwork/Activation.cs`, `LossFunction.cs`, `Optimizer.cs` | Activations, losses, optimizers, each with its factory |
 | `NeuralNetwork/Initializer.cs`, `Random.cs` | Weight initialization, seedable thread-local random numbers |

@@ -6,7 +6,7 @@ namespace NeuralNetwork.Tests
     {
         static double LearningRateOf(NN network)
         {
-            return ((OptimizerBase)network.FirstLayer.Optimizer).LearningRate;
+            return ((OptimizerBase)network.FirstLayer.AsDense().Optimizer).LearningRate;
         }
 
         [Fact]
@@ -128,20 +128,20 @@ namespace NeuralNetwork.Tests
             var network = TestHelpers.CreateXorNetwork(OptimizerType.ADAM, learningRate: 0.02);
 
             Assert.Equal(0.02, LearningRateOf(network));
-            Assert.Equal(0.02, ((OptimizerBase)network.FirstLayer.Clone().Optimizer).LearningRate);
+            Assert.Equal(0.02, ((OptimizerBase)network.FirstLayer.Clone().AsDense().Optimizer).LearningRate);
         }
 
         // Regression: a literal learning rate must select the public constructor, which sets the optimizer
         [Fact]
         public void ConstructorSetsTheOptimizerOnEveryLayer()
         {
-            var network = new NN(new Layer(2, ActivationType.TANH, 3).AddLayer(ActivationType.SIGMOID, 1),
+            var network = new NN(new DenseLayer(2, ActivationType.TANH, 3).AddLayer(ActivationType.SIGMOID, 1),
                                  LossType.BINARY_CROSS_ENTROPY, OptimizerType.ADAM, 0.02);
 
             for (var layer = network.FirstLayer; layer != null; layer = layer.Next)
             {
-                Assert.IsType<Adam>(layer.Optimizer);
-                Assert.Equal(0.02, ((OptimizerBase)layer.Optimizer).LearningRate);
+                Assert.IsType<Adam>(layer.AsDense().Optimizer);
+                Assert.Equal(0.02, ((OptimizerBase)layer.AsDense().Optimizer).LearningRate);
             }
         }
 

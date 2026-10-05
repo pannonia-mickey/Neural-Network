@@ -72,11 +72,17 @@ namespace NeuralNetwork
 
             for (var layer = network.FirstLayer; layer != null; layer = layer.Next)
             {
+                // The format describes dense layers only so far
+                if (layer is not DenseLayer dense)
+                {
+                    throw new NotSupportedException($"Serializing a {layer.GetType().Name} is not supported.");
+                }
+
                 model.Layers.Add(new LayerModel
                 {
-                    Activation = layer.ActivationType,
-                    Weights = ToJagged(layer.Weights),
-                    Bias = layer.Bias.ConvertToArray(),
+                    Activation = dense.ActivationType,
+                    Weights = ToJagged(dense.Weights),
+                    Bias = dense.Bias.ConvertToArray(),
                 });
             }
 
@@ -112,7 +118,7 @@ namespace NeuralNetwork
                     var weights = Matrix.Create(ToRectangular(layerModel.Weights));
                     var bias = Matrix.ConvertToMatrix(layerModel.Bias);
                     var optimizer = OptimizerFactory.Get(model.Optimizer, weights.Columns, weights.Rows, model.LearningRate);
-                    next = new Layer(weights, bias, layerModel.Activation, optimizer, next);
+                    next = new DenseLayer(weights, bias, layerModel.Activation, optimizer, next);
                 }
 
                 return NeuralNetwork.WithLayerOptimizers(next, model.Loss, model.Optimizer, model.LearningRate);

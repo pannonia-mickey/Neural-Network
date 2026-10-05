@@ -43,7 +43,7 @@ namespace NeuralNetwork.Tests
         public void BatchMatchesSeparateSamples(ActivationType outputActivation, LossType lossType, bool fused)
         {
             RandomGen.SetSeed(1);
-            var separate = new Layer(3, ActivationType.TANH, 6).AddLayer(ActivationType.GELU, 5).AddLayer(outputActivation, 3);
+            var separate = new DenseLayer(3, ActivationType.TANH, 6).AddLayer(ActivationType.GELU, 5).AddLayer(outputActivation, 3);
             separate.SetOptimizer(OptimizerType.SGD, 0.1);
             var batched = separate.Clone();
             var samples = Samples(7, 3, 3, 2);
@@ -77,7 +77,7 @@ namespace NeuralNetwork.Tests
         public void EverySampleGetsItsOwnDropoutMask()
         {
             RandomGen.SetSeed(3);
-            var layer = new Layer(1, ActivationType.LINEAR, 50).AddLayer(ActivationType.LINEAR, 1);
+            var layer = new DenseLayer(1, ActivationType.LINEAR, 50).AddLayer(ActivationType.LINEAR, 1);
 
             layer.Forward(Matrix.FromColumns(1, 4, _ => new[] { 1.0 }), 0.5);
 
@@ -94,7 +94,7 @@ namespace NeuralNetwork.Tests
         public void TrainingMatchesPerSampleAccumulation(bool weighted)
         {
             RandomGen.SetSeed(4);
-            var network = new NN(new Layer(4, ActivationType.RELU, 8).AddLayer(ActivationType.SOFTMAX, 3),
+            var network = new NN(new DenseLayer(4, ActivationType.RELU, 8).AddLayer(ActivationType.SOFTMAX, 3),
                                  LossType.MULTICLASS_CROSS_ENTROPY, OptimizerType.SGD, 0.1);
             var reference = network.Clone().FirstLayer;
             var samples = Samples(150, 4, 3, 5);

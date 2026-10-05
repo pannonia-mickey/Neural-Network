@@ -7,6 +7,12 @@ namespace NeuralNetwork.Tests
 {
     internal static class TestHelpers
     {
+        // The tests that look at weights, biases or the optimizer work on dense layers
+        public static DenseLayer AsDense(this Layer layer)
+        {
+            return (DenseLayer)layer;
+        }
+
         public static readonly List<(double[] input, double[] target)> XorOneHot = new()
         {
             (new double[] { 0, 0 }, new double[] { 0, 1 }),
@@ -78,7 +84,7 @@ namespace NeuralNetwork.Tests
         public static NN CreateXorNetwork(OptimizerType optimizerType = OptimizerType.ADAM, double? learningRate = 0.01)
         {
             return new NN(
-                new Layer(2, ActivationType.LEAKY_RELU, 4)
+                new DenseLayer(2, ActivationType.LEAKY_RELU, 4)
                     .AddLayer(ActivationType.LEAKY_RELU, 8)
                     .AddLayer(ActivationType.SOFTMAX, 2),
                 LossType.MULTICLASS_CROSS_ENTROPY, optimizerType, learningRate);
