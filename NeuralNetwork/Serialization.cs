@@ -38,7 +38,7 @@ namespace NeuralNetwork
     // a missing one is noticed instead of silently becoming 0 or the first enum value.
     internal sealed class LayerModel
     {
-        // Absent for a dense layer: the files of format versions 1 and 2 have only those
+        // Absent for a dense layer
         public LayerType? Type { get; set; }
         public ActivationType? Activation { get; set; }
         // Weights[output][input]; for a convolution Weights[output channel][patch element],
@@ -63,33 +63,9 @@ namespace NeuralNetwork
 
     internal static class NetworkSerializer
     {
-        // Version history:
-        // 1: the original format
-        // 2: adds the HUBER loss
-        // 3: adds the layer types CONV2D and MAXPOOL2D (the layer property "Type")
-        // 4: adds the layer types AVGPOOL2D, FLATTEN and BATCHNORM (with the layer
-        //    properties RunningMean and RunningVariance)
-        // A model is written with the oldest version that can represent it, so builds that
-        // only know version 1 can still read every network that does not use the new
-        // features, and reject the others with "Unsupported format version" instead of a
-        // confusing parse error. Reading accepts every version up to FORMAT_VERSION.
-        const int FORMAT_VERSION = 4;
-        const int MIN_FORMAT_VERSION = 1;
-
-        // The oldest format version that can represent the model
-        private static int RequiredVersion(LossType loss, IEnumerable<LayerType> layerTypes)
-        {
-            var types = layerTypes.ToList();
-            if (types.Any(type => type is LayerType.AVGPOOL2D or LayerType.FLATTEN or LayerType.BATCHNORM))
-            {
-                return 4;
-            }
-            if (types.Any(type => type != LayerType.DENSE))
-            {
-                return 3;
-            }
-            return loss == LossType.HUBER ? 2 : 1;
-        }
+        // The one format there is. A file with another version is rejected with
+        // "Unsupported format version" instead of a confusing parse error.
+        const int FORMAT_VERSION = 1;
 
         private static LayerType TypeOf(LayerModel layer)
         {
@@ -117,7 +93,7 @@ namespace NeuralNetwork
 
             var model = new NetworkModel
             {
-                FormatVersion = RequiredVersion(network.LossType, layers.Select(TypeOf)),
+                FormatVersion = FORMAT_VERSION,
                 Loss = network.LossType,
                 Optimizer = network.OptimizerType,
                 LearningRate = network.LearningRate,
@@ -295,9 +271,9 @@ namespace NeuralNetwork
             {
                 throw new InvalidDataException("The neural network JSON is empty.");
             }
-            if (model.FormatVersion < MIN_FORMAT_VERSION || model.FormatVersion > FORMAT_VERSION)
+            if (model.FormatVersion != FORMAT_VERSION)
             {
-                throw new InvalidDataException($"Unsupported format version {model.FormatVersion}, expected {MIN_FORMAT_VERSION} to {FORMAT_VERSION}.");
+                throw new InvalidDataException($"Unsupported format version {model.FormatVersion}, expected {FORMAT_VERSION}.");
             }
             if (model.Layers == null || model.Layers.Count == 0)
             {
@@ -306,12 +282,6 @@ namespace NeuralNetwork
             if (model.Layers.Any(layer => layer == null))
             {
                 throw new InvalidDataException("The neural network has an empty layer entry.");
-            }
-
-            int requiredVersion = RequiredVersion(model.Loss, model.Layers.Select(TypeOf));
-            if (model.FormatVersion < requiredVersion)
-            {
-                throw new InvalidDataException($"This network needs format version {requiredVersion} (loss {model.Loss} or its layer types), the file has version {model.FormatVersion}.");
             }
 
             for (int i = 0; i < model.Layers.Count; i++)
@@ -373,9 +343,16 @@ namespace NeuralNetwork
             {
                 throw new InvalidDataException($"Layer {index} has {layer.RunningVariance?.Length ?? 0} running variances, expected {features}.");
             }
-            if (layer.RunningVariance.Any(variance => variance < 0.0))
+            // Written as a negated range check so that NaN is rejected too. Unlike the weights,
+            // the statistics are not allowed to be NaN or infinite: every inference output
+            // of the layer would be NaN, and a variance must be a finite non-negative number.
+            if (layer.RunningMean.Any(mean => !double.IsFinite(mean)))
             {
-                throw new InvalidDataException($"Layer {index} has a negative running variance.");
+                throw new InvalidDataException($"Layer {index} has a running mean that is not a finite number.");
+            }
+            if (layer.RunningVariance.Any(variance => !(double.IsFinite(variance) && variance >= 0.0)))
+            {
+                throw new InvalidDataException($"Layer {index} has a running variance that is not a finite non-negative number.");
             }
 
             // The image shape is all or nothing: a vector has none, an image all three

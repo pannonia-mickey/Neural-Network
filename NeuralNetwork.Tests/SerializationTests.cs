@@ -151,17 +151,14 @@ namespace NeuralNetwork.Tests
             Assert.Contains("\"SOFTMAX\"", json);
         }
 
-        // Networks without the version 2 features stay readable by builds that only know
-        // version 1 (see JsonIsReadable), the Huber loss needs version 2
         [Fact]
-        public void HuberNetworkUsesFormatVersion2AndRoundTrips()
+        public void HuberNetworkRoundTrips()
         {
             var original = new NN(new DenseLayer(2, ActivationType.RELU, 3).AddLayer(ActivationType.LINEAR, 1), LossType.HUBER, OptimizerType.SGD);
 
             var json = original.ToJson();
             var loaded = NN.FromJson(json);
 
-            Assert.Contains("\"FormatVersion\": 2", json);
             Assert.Contains("\"HUBER\"", json);
             Assert.Equal(LossType.HUBER, loaded.LossType);
             Assert.Equal(original.GetWeightsFlattened(), loaded.GetWeightsFlattened());
@@ -190,9 +187,8 @@ namespace NeuralNetwork.Tests
         {
             static object[] Case(string name, Action<JsonObject> change) => new object[] { name, change };
 
-            yield return Case("unsupported version", m => m["FormatVersion"] = 5);
-            yield return Case("version too old", m => m["FormatVersion"] = 0);
-            yield return Case("Huber in version 1", m => m["Loss"] = "HUBER");
+            yield return Case("newer version", m => m["FormatVersion"] = 2);
+            yield return Case("version 0", m => m["FormatVersion"] = 0);
             yield return Case("missing loss", m => m.Remove("Loss"));
             yield return Case("unknown loss", m => m["Loss"] = "HINGE");
             yield return Case("numeric enum", m => m["Optimizer"] = 3);

@@ -85,18 +85,28 @@ namespace NeuralNetwork.Tests
         // sample depends on the others (batch normalization with training = true). The loss
         // is the sum of the reference losses of the columns, the gradient is checked with
         // respect to every element of the batch matrix.
+        // dropout: the seed is reset before every pass, so all of them use the same masks
         public static double MaxBatchGradientError(Layer layer, LossType lossType, double[][] inputs, double[][] targets,
-                                                   bool training, bool fused = false)
+                                                   bool training, bool fused = false, double dropout = 0.0)
         {
             Matrix Batch(double[][] columns) => Matrix.FromColumns(columns[0].Length, columns.Length, j => columns[j]);
 
+            Matrix Run(double[][] columns)
+            {
+                if (dropout > 0.0)
+                {
+                    RandomGen.SetSeed(42);
+                }
+                return layer.Forward(Batch(columns), dropout, training);
+            }
+
             double Loss(double[][] columns)
             {
-                var output = layer.Forward(Batch(columns), 0.0, training);
+                var output = Run(columns);
                 return Enumerable.Range(0, columns.Length).Sum(j => ReferenceLoss(lossType, output.Column(j), targets[j]));
             }
 
-            var outputs = layer.Forward(Batch(inputs), 0.0, training);
+            var outputs = Run(inputs);
             var targetMatrix = Batch(targets);
             var lossFunction = LossFunctionFactory.Get(lossType);
             var dError = fused ? NN.FusedOutputGradient(lossFunction, outputs, targetMatrix) : lossFunction.Gradient(outputs, targetMatrix);
@@ -149,21 +159,25 @@ namespace NeuralNetwork.Tests
         // batchStatistics: the network has a batch normalization layer, whose training step
         // uses the statistics of the batch. The cost is then the one of a single training
         // pass over all samples, which must fit in one chunk (at most 64).
+        // dropout: the step is taken with that dropout. Train and the cost both start from the
+        // same seed, so they draw the same masks (one chunk, no shuffling), and the mean cost
+        // of the masked network is what the step must be the gradient of.
         public static void AssertTrainStepFollowsTheCostGradient(NN network, LossType lossType,
             List<(double[] input, double[] target)> samples, double learningRate, double maxRelativeError = 1e-5,
-            bool batchStatistics = false)
+            bool batchStatistics = false, double dropout = 0.0)
         {
-            Assert.True(!batchStatistics || samples.Count <= 64, "The batch statistics are per chunk of 64 samples.");
+            Assert.True((!batchStatistics && dropout == 0.0) || samples.Count <= 64, "The batch statistics and the masks are per chunk of 64 samples.");
 
             double Cost()
             {
-                if (!batchStatistics)
+                if (!batchStatistics && dropout == 0.0)
                 {
                     return samples.Average(s => ReferenceLoss(lossType, network.Forward(s.input), s.target));
                 }
 
+                RandomGen.SetSeed(42);
                 var outputs = network.FirstLayer.Forward(
-                    Matrix.FromColumns(network.FirstLayer.NumberOfInputs, samples.Count, j => samples[j].input), 0.0, training: true);
+                    Matrix.FromColumns(network.FirstLayer.NumberOfInputs, samples.Count, j => samples[j].input), dropout, training: true);
                 return samples.Select((s, j) => ReferenceLoss(lossType, outputs.Column(j), s.target)).Average();
             }
 
@@ -181,7 +195,8 @@ namespace NeuralNetwork.Tests
             }).ToList();
             var before = parameters.Select(p => p.matrix[p.row, p.col]).ToList();
 
-            network.Train(samples, 1);
+            RandomGen.SetSeed(42);
+            network.Train(samples, 1, dropout);
 
             for (int i = 0; i < parameters.Count; i++)
             {

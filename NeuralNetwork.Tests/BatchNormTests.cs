@@ -748,7 +748,7 @@ namespace NeuralNetwork.Tests
             var json = original.ToJson();
             var loaded = NN.FromJson(json);
 
-            Assert.Contains("\"FormatVersion\": 4", json);
+            Assert.Contains("\"FormatVersion\": 1", json);
             foreach (var type in new[] { "BATCHNORM", "AVGPOOL2D", "FLATTEN" })
             {
                 Assert.Contains($"\"{type}\"", json);
@@ -802,12 +802,16 @@ namespace NeuralNetwork.Tests
             static object[] Case(string name, Action<JsonObject> change) => new object[] { name, change };
 
             // Layers: 0 convolution, 1 batch norm (image), 2 average pooling, 3 flatten, 4 dense, 5 batch norm (vector), 6 dense
-            yield return Case("batch norm in version 3", m => m["FormatVersion"] = 3);
             yield return Case("missing running mean", m => m["Layers"][1].AsObject().Remove("RunningMean"));
             yield return Case("missing running variance", m => m["Layers"][5].AsObject().Remove("RunningVariance"));
             yield return Case("running mean of the wrong length", m => m["Layers"][1]["RunningMean"].AsArray().RemoveAt(0));
             yield return Case("running variance of the wrong length", m => m["Layers"][5]["RunningVariance"].AsArray().Add(1.0));
             yield return Case("negative running variance", m => m["Layers"][1]["RunningVariance"][0] = -0.5);
+            // The JSON allows named floating point literals, as strings
+            yield return Case("NaN running variance", m => m["Layers"][1]["RunningVariance"][0] = "NaN");
+            yield return Case("infinite running variance", m => m["Layers"][5]["RunningVariance"][0] = "Infinity");
+            yield return Case("NaN running mean", m => m["Layers"][1]["RunningMean"][0] = "NaN");
+            yield return Case("infinite running mean", m => m["Layers"][5]["RunningMean"][0] = "-Infinity");
             yield return Case("missing batch norm activation", m => m["Layers"][1].AsObject().Remove("Activation"));
             yield return Case("partial image shape", m => m["Layers"][1].AsObject().Remove("Height"));
             yield return Case("channels do not fit the scale", m => m["Layers"][1]["Channels"] = 4);
