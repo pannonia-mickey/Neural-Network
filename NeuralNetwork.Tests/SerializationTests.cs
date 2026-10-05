@@ -190,7 +190,7 @@ namespace NeuralNetwork.Tests
         {
             static object[] Case(string name, Action<JsonObject> change) => new object[] { name, change };
 
-            yield return Case("unsupported version", m => m["FormatVersion"] = 4);
+            yield return Case("unsupported version", m => m["FormatVersion"] = 5);
             yield return Case("version too old", m => m["FormatVersion"] = 0);
             yield return Case("Huber in version 1", m => m["Loss"] = "HUBER");
             yield return Case("missing loss", m => m.Remove("Loss"));

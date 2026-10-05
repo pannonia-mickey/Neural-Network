@@ -1,11 +1,9 @@
 using System;
-using System.Collections.Generic;
-using System.Linq;
 
 namespace NeuralNetwork
 {
     // A max pooling layer: it shrinks every channel of an image by keeping the largest value
-    // of each poolSize x poolSize window. It has no parameters and no activation.
+    // of each poolSize x poolSize window (see Pool2DLayer). It has no parameters and no activation.
     //
     // Background: after a convolution, a large value means "the feature was found here".
     // Taking the maximum of a window keeps that information but makes it independent of the
@@ -19,23 +17,8 @@ namespace NeuralNetwork
     // that is the maximum of several overlapping windows receives the sum of their errors.
     // The forward pass remembers which input element won in every window; if several are
     // equal, the first one wins. A NaN anywhere in a window makes its output NaN.
-    public class MaxPool2DLayer : Layer
+    public class MaxPool2DLayer : Pool2DLayer
     {
-        private readonly ImageShape _inputShape;
-        private readonly ImageShape _outputShape;
-        private readonly int _poolSize;
-        private readonly int _stride;
-
-        public ImageShape InputShape { get { return _inputShape; } }
-        public ImageShape OutputShape { get { return _outputShape; } }
-        public int PoolSize { get { return _poolSize; } }
-        public int Stride { get { return _stride; } }
-
-        public override int NumberOfInputs { get { return _inputShape.Size; } }
-        public override int NumberOfOutputs { get { return _outputShape.Size; } }
-        private protected override ImageShape? InputImage { get { return _inputShape; } }
-        private protected override ImageShape? OutputImage { get { return _outputShape; } }
-
         // For every output value (row of the output matrix, column = sample) the row of the
         // input matrix that held the maximum, from the last Forward call
         private int[] _winnerCache;
@@ -49,28 +32,8 @@ namespace NeuralNetwork
 
         // Used by the public constructor, CloneCore and the deserialization
         internal MaxPool2DLayer(ImageShape inputShape, int poolSize, int stride, Layer next)
-            : base(next)
+            : base(inputShape, poolSize, stride, next)
         {
-            inputShape.Validate(nameof(inputShape));
-            if (poolSize <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(poolSize), poolSize, "Pool size must be positive.");
-            }
-            if (stride <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(stride), stride, "Stride must be positive.");
-            }
-            if (poolSize > inputShape.Height || poolSize > inputShape.Width)
-            {
-                throw new ArgumentException("The pool window is larger than the input.", nameof(poolSize));
-            }
-
-            _inputShape = inputShape;
-            _poolSize = poolSize;
-            _stride = stride;
-            _outputShape = new ImageShape(inputShape.Channels,
-                                          (inputShape.Height - poolSize) / stride + 1,
-                                          (inputShape.Width - poolSize) / stride + 1);
         }
 
         private protected override Layer CloneCore()
@@ -79,7 +42,7 @@ namespace NeuralNetwork
         }
 
         // inputs: (NumberOfInputs x B), one image per column
-        private protected override Matrix ForwardCore(Matrix inputs)
+        private protected override Matrix ForwardCore(Matrix inputs, bool training)
         {
             if (inputs.Rows != NumberOfInputs)
             {
@@ -134,9 +97,6 @@ namespace NeuralNetwork
 
         private protected override int? CachedSamples { get { return _samplesCache; } }
 
-        // A pooling layer has no activation, so no fused output gradient applies to it
-        private protected override IActivation OwnActivation { get { return null; } }
-
         // Every output error goes to the input element that was the maximum of its window.
         // outputErrorIsPreActivation changes nothing: there is no activation to skip.
         private protected override Matrix BackwardCore(Matrix outputError, bool outputErrorIsPreActivation)
@@ -186,25 +146,6 @@ namespace NeuralNetwork
             var captured = (Cache)cache;
             _winnerCache = captured.Winners;
             _samplesCache = captured.Samples;
-        }
-
-        // There is nothing to learn: no optimizer, no gradients, no parameters
-        private protected override void SetOptimizerCore(OptimizerType optimizerType, double? learningRate) { }
-        private protected override void ResetOptimizerCore() { }
-        private protected override void OptimizeCore(double batchSize, double gradientClipValue) { }
-        private protected override void ClearOwnGradients() { }
-
-        private protected override IEnumerable<double[]> OwnParameterBlocks()
-        {
-            return Enumerable.Empty<double[]>();
-        }
-
-        private protected override bool HasSameArchitectureAs(Layer other)
-        {
-            return other is MaxPool2DLayer pool
-                && pool._inputShape == _inputShape
-                && pool._poolSize == _poolSize
-                && pool._stride == _stride;
         }
     }
 }

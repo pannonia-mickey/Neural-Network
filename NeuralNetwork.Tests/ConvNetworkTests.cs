@@ -29,7 +29,7 @@ namespace NeuralNetwork.Tests
         }
 
         // A vertical or a horizontal bar on a noisy 6x6 image
-        static List<(double[] input, double[] target)> BarImages(int count, int seed)
+        internal static List<(double[] input, double[] target)> BarImages(int count, int seed)
         {
             var random = new Random(seed);
             var data = new List<(double[], double[])>();

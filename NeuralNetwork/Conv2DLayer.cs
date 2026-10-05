@@ -158,7 +158,7 @@ namespace NeuralNetwork
         }
 
         // inputs: (NumberOfInputs x B), one image per column
-        private protected override Matrix ForwardCore(Matrix inputs)
+        private protected override Matrix ForwardCore(Matrix inputs, bool training)
         {
             if (inputs.Rows != NumberOfInputs)
             {
