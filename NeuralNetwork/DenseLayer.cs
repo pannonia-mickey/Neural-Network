@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Numerics;
 
 namespace NeuralNetwork
 {
@@ -30,33 +28,21 @@ namespace NeuralNetwork
     //   dL/dx is the dL/da of the previous layer, so the error flows back through the
     //   network one layer at a time. The parameter gradients tell the optimizer in which
     //   direction to change W and b to reduce the loss.
-    public class DenseLayer : Layer
+    public class DenseLayer : ParametricLayer
     {
         public override int NumberOfInputs { get { return _weights.Columns; } }
         public override int NumberOfOutputs { get { return _weights.Rows; } }
-
-        private Matrix _weights;
-        private Matrix _bias;
-
-        private readonly ActivationType _activationType;
-        private readonly IActivation _activation;
 
         // Values of the last Forward call (x, z = W * x + b, a = f(z)), needed by Backpropagate
         private Matrix _inputCache;
         private Matrix _preActivationCache;
         private Matrix _outputCache;
 
-        // Gradients summed over the samples of the current mini-batch, cleared by Optimize
-        private Matrix _dWeights;
-        private Matrix _dBias;
-
-        private IOptimizer _optimizer;
-
         public DenseLayer(int numberOfInputs, ActivationType activationType, int numberOfOutputs)
             : this(CreateWeights(numberOfInputs, numberOfOutputs), Matrix.Create(numberOfOutputs, 1), activationType,
                    OptimizerFactory.Get(OptimizerType.SGD, numberOfInputs, numberOfOutputs), null)
         {
-            Initialize();
+            InitializeParameters(numberOfInputs, numberOfOutputs);
         }
 
         // Checks the layer size before the constructor chain allocates anything
@@ -76,40 +62,13 @@ namespace NeuralNetwork
 
         // Used by the public constructor, CloneCore and the deserialization
         internal DenseLayer(Matrix weights, Matrix bias, ActivationType activationType, IOptimizer optimizer, Layer next)
-            : base(next)
+            : base(weights, bias, activationType, optimizer, next)
         {
-            _weights = weights;
-            _bias = bias;
-            _activationType = activationType;
-            _activation = ActivationFactory.Get(activationType);
-            _optimizer = optimizer;
-
-            // Matrix.Create zero-fills, so the accumulators start empty
-            _dWeights = Matrix.Create(_weights.Rows, _weights.Columns);
-            _dBias = Matrix.Create(_bias.Rows, _bias.Columns);
         }
 
         private protected override Layer CloneCore()
         {
             return new DenseLayer(_weights.Clone(), _bias.Clone(), _activationType, _optimizer.Clone(), null);
-        }
-
-        // The activation picks the weight distribution (see IActivation.InitialWeight),
-        // the biases start at zero
-        private void Initialize()
-        {
-            _weights.Initialize(() => _activation.InitialWeight(NumberOfInputs, NumberOfOutputs));
-            _bias.Initialize(Initializer.Zero);
-        }
-
-        private protected override void SetOptimizerCore(OptimizerType optimizerType, double? learningRate)
-        {
-            _optimizer = OptimizerFactory.Get(optimizerType, NumberOfInputs, NumberOfOutputs, learningRate);
-        }
-
-        private protected override void ResetOptimizerCore()
-        {
-            _optimizer.Reset();
         }
 
         // inputs: (NumberOfInputs x B), one sample per column
@@ -126,16 +85,6 @@ namespace NeuralNetwork
         {
             get { return _inputCache?.Columns; }
         }
-
-        private protected override IActivation OwnActivation { get { return _activation; } }
-
-        // For the serialization
-        internal ActivationType ActivationType { get { return _activationType; } }
-        internal Matrix Weights { get { return _weights; } }
-        internal Matrix Bias { get { return _bias; } }
-
-        // For tests
-        internal IOptimizer Optimizer { get { return _optimizer; } }
 
         // outputError is dL/da of this layer (one column per sample). If
         // outputErrorIsPreActivation is true it is already dL/dz (e.g. the fused softmax +
@@ -181,67 +130,12 @@ namespace NeuralNetwork
             _outputCache = captured.Output;
         }
 
-        private protected override void ClearOwnGradients()
-        {
-            _dWeights.Clear();
-            _dBias.Clear();
-        }
-
-        private protected override void OptimizeCore(double batchSize, double gradientClipValue)
-        {
-            // The accumulated gradients are sums, dividing by the batch size gives the mean.
-            // The mean keeps the step size independent of the batch size, so the same
-            // learning rate works for any batch size.
-            // The accumulators are cleared right after the step, so they are turned into the
-            // mean (and clipped) in place instead of allocating new matrices. The optimizers
-            // only read the gradients during OneStep and never keep a reference to them.
-            ToMean(_dWeights, batchSize, gradientClipValue);
-            ToMean(_dBias, batchSize, gradientClipValue);
-
-            _optimizer.OneStep(ref _weights, ref _bias, _dWeights, _dBias);
-        }
-
-        // In place: divides by batchSize and, if clipValue is positive, clips to
-        // [-clipValue, clipValue], in one pass
-        private static void ToMean(Matrix sum, double batchSize, double clipValue)
-        {
-            var data = sum.Data;
-            if (clipValue > 0.0)
-            {
-                for (int i = 0; i < data.Length; i++)
-                {
-                    data[i] = Math.Clamp(data[i] / batchSize, -clipValue, clipValue);
-                }
-            }
-            else
-            {
-                // SIMD division gives the same result as the scalar one
-                int i = 0;
-                for (; i <= data.Length - Vector<double>.Count; i += Vector<double>.Count)
-                {
-                    (new Vector<double>(data, i) / batchSize).CopyTo(data, i);
-                }
-                for (; i < data.Length; i++)
-                {
-                    data[i] /= batchSize;
-                }
-            }
-        }
-
         private protected override bool HasSameArchitectureAs(Layer other)
         {
             return other is DenseLayer dense
                 && dense.NumberOfInputs == NumberOfInputs
                 && dense.NumberOfOutputs == NumberOfOutputs
                 && dense._activationType == _activationType;
-        }
-
-        // The storage of the parameters, in the flattened layout: the weights row by row,
-        // then the bias
-        private protected override IEnumerable<double[]> OwnParameterBlocks()
-        {
-            yield return _weights.Data;
-            yield return _bias.Data;
         }
     }
 }

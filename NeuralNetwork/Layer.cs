@@ -54,14 +54,73 @@ namespace NeuralNetwork
         // the calls can be chained: new DenseLayer(...).AddLayer(...).AddLayer(...)
         public Layer AddLayer(ActivationType activationType, int numberOfOutputs)
         {
-            var last = this;
-            while (last._next != null)
-            {
-                last = last._next;
-            }
-            last._next = new DenseLayer(last.NumberOfOutputs, activationType, numberOfOutputs);
+            return AddLayer(new DenseLayer(Last.NumberOfOutputs, activationType, numberOfOutputs));
+        }
 
+        // Appends any layer (or an already linked chain of layers) to the end of the chain,
+        // e.g. new Conv2DLayer(...).AddLayer(new MaxPool2DLayer(...)). Its number of inputs
+        // must match the number of outputs of the current last layer. Returns the FIRST layer.
+        public Layer AddLayer(Layer layer)
+        {
+            if (layer == null)
+            {
+                throw new ArgumentNullException(nameof(layer));
+            }
+
+            var last = Last;
+            var problem = CheckFollows(last, layer);
+            if (problem != null)
+            {
+                throw new ArgumentException(problem, nameof(layer));
+            }
+            // A layer that is already in this chain would turn the list into a cycle
+            for (var added = layer; added != null; added = added._next)
+            {
+                for (var existing = this; existing != null; existing = existing._next)
+                {
+                    if (existing == added)
+                    {
+                        throw new ArgumentException("The layer is already part of the chain.", nameof(layer));
+                    }
+                }
+            }
+
+            last._next = layer;
             return this;
+        }
+
+        // Null if next can follow previous, otherwise the reason why not. The sizes must match,
+        // and if both layers work on images, the shapes too: (3x4x4) and (4x4x3) have the same
+        // size, but feeding one into the other would silently mix up channels and rows.
+        // A layer without an image shape (dense) accepts anything of the right size.
+        internal static string CheckFollows(Layer previous, Layer next)
+        {
+            if (next.NumberOfInputs != previous.NumberOfOutputs)
+            {
+                return $"The layer has {next.NumberOfInputs} inputs, but the previous layer has {previous.NumberOfOutputs} outputs.";
+            }
+            if (previous.OutputImage is ImageShape output && next.InputImage is ImageShape input && output != input)
+            {
+                return $"The layer expects {input.Channels}x{input.Height}x{input.Width} images, but the previous layer outputs {output.Channels}x{output.Height}x{output.Width}.";
+            }
+            return null;
+        }
+
+        // The image shape of the input and the output, null for a layer that works on plain vectors
+        private protected virtual ImageShape? InputImage { get { return null; } }
+        private protected virtual ImageShape? OutputImage { get { return null; } }
+
+        private Layer Last
+        {
+            get
+            {
+                var last = this;
+                while (last._next != null)
+                {
+                    last = last._next;
+                }
+                return last;
+            }
         }
 
         public Layer Clone()

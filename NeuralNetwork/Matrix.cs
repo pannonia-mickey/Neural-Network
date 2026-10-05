@@ -42,6 +42,14 @@ namespace NeuralNetwork
             _matrix = new double[rows * cols];
         }
 
+        // A matrix over existing storage (see Reshape)
+        private Matrix(int rows, int cols, double[] storage)
+        {
+            Rows = rows;
+            Columns = cols;
+            _matrix = storage;
+        }
+
         public static Matrix Create(int rows, int cols)
         {
             return new Matrix(rows, cols);
@@ -512,6 +520,23 @@ namespace NeuralNetwork
             }
         }
 
+        // this[i, j] += m[j, i] in place (e.g. a gradient that was computed transposed)
+        internal void AddTransposed(Matrix m)
+        {
+            if (m.Rows != Columns || m.Columns != Rows)
+            {
+                throw new ArgumentException($"Matrix sizes do not match: {Rows}x{Columns} += ({m.Rows}x{m.Columns})T.");
+            }
+
+            for (int i = 0; i < Rows; i++)
+            {
+                for (int j = 0; j < Columns; j++)
+                {
+                    _matrix[i * Columns + j] += m._matrix[j * m.Columns + i];
+                }
+            }
+        }
+
         // this[i] += sum_j m[i, j] in place, this is a column vector (e.g. the bias gradient
         // summed over the samples of a mini-batch)
         internal void AddRowSums(Matrix m)
@@ -552,6 +577,19 @@ namespace NeuralNetwork
 
         // Direct access to the storage for in-place updates (e.g. the optimizers)
         internal double[] Data { get { return _matrix; } }
+
+        // The same elements in the same row-major order with another shape, WITHOUT copying:
+        // the result shares its storage with this matrix, so writes show through in both.
+        // E.g. a convolution computes an (outputChannels x positions * B) product that is
+        // already the (outputChannels * positions x B) layer output, element for element.
+        internal Matrix Reshape(int rows, int columns)
+        {
+            if ((long)rows * columns != _matrix.Length)
+            {
+                throw new ArgumentException($"Cannot reshape {Rows}x{Columns} into {rows}x{columns}.");
+            }
+            return new Matrix(rows, columns, _matrix);
+        }
 
         // Calls body(from, to) on consecutive ranges that cover [0, count), in parallel (one
         // range per processor) if the total work (number of multiply-adds) reaches threshold,
