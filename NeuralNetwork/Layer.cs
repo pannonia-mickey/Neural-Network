@@ -12,6 +12,8 @@ namespace NeuralNetwork
     // and everything that walks the parameters (Polyak averaging, flattened weights). A
     // concrete layer (see DenseLayer) implements only its own math through the
     // private protected hooks: ForwardCore, BackwardCore, its parameters and its cache.
+    // Besides the parameters a layer can have statistics (BatchNormLayer): state that
+    // inference needs, that Forward updates in training mode, and that has no gradient.
     //
     // A mini-batch is one matrix with one sample per column, every layer maps an
     // (NumberOfInputs x B) matrix to a (NumberOfOutputs x B) matrix.
@@ -158,7 +160,10 @@ namespace NeuralNetwork
         // Runs this and all following layers and returns the output of the last layer.
         // inputs: (NumberOfInputs x B), one sample per column.
         // dropout is the probability of dropping a node (0 <= dropout < 1)
-        public Matrix Forward(Matrix inputs, double dropout = 0.0)
+        // training: the pass is part of training. Only the layers whose forward pass differs
+        // between training and inference (BatchNormLayer) look at it; it is independent of
+        // dropout, which the caller turns on separately.
+        public Matrix Forward(Matrix inputs, double dropout = 0.0, bool training = false)
         {
             if (dropout < 0.0 || dropout >= 1.0)
             {
@@ -166,7 +171,7 @@ namespace NeuralNetwork
             }
 
             // ForwardCore caches what its backward pass needs and returns the unmasked output
-            Matrix unmasked = ForwardCore(inputs);
+            Matrix unmasked = ForwardCore(inputs, training);
             _cacheVersion = _parameterVersion;
 
             if (_next != null)
@@ -176,7 +181,7 @@ namespace NeuralNetwork
 
                 Matrix outputs = unmasked;
 
-                if (dropout > 0.0)
+                if (dropout > 0.0 && DropoutAfter)
                 {
                     // Inverted dropout: kept nodes are scaled so the expected output is unchanged.
                     // A node survives with probability (1 - dropout), so E[a * mask] =
@@ -192,15 +197,19 @@ namespace NeuralNetwork
                     _dropoutMask = null;
                 }
 
-                return _next.Forward(outputs, dropout);
+                return _next.Forward(outputs, dropout, training);
             }
 
             return unmasked;
         }
 
         // Computes this layer alone: caches the values the backward pass needs and returns
-        // the (NumberOfOutputs x B) output
-        private protected abstract Matrix ForwardCore(Matrix inputs);
+        // the (NumberOfOutputs x B) output. training: see Forward.
+        private protected abstract Matrix ForwardCore(Matrix inputs, bool training);
+
+        // False for a layer whose output is its input unchanged (Flatten): the layer before
+        // it has already dropped nodes, dropping again would drop twice as many as asked
+        private protected virtual bool DropoutAfter { get { return true; } }
 
         // The number of samples (columns) of the cached Forward call, null before the first one
         private protected abstract int? CachedSamples { get; }
@@ -428,7 +437,33 @@ namespace NeuralNetwork
             {
                 SoftUpdate(targetBlock, sourceBlock, tau);
             }
+            // The statistics (batch normalization running averages) are part of what the
+            // network computes at inference, so a target network must track them as well
+            foreach (var (targetBlock, sourceBlock) in StatisticsBlocks().Zip(source.StatisticsBlocks()))
+            {
+                SoftUpdate(targetBlock, sourceBlock, tau);
+            }
             MarkParametersChanged();
+        }
+
+        // The state of this and all following layers that inference uses but the optimizer
+        // does not learn. It is averaged by SoftUpdateFrom, but it is not a parameter: it is
+        // not in the flattened weights and has no gradient.
+        private IEnumerable<double[]> StatisticsBlocks()
+        {
+            for (Layer layer = this; layer != null; layer = layer._next)
+            {
+                foreach (var block in layer.OwnStatisticsBlocks())
+                {
+                    yield return block;
+                }
+            }
+        }
+
+        // The live arrays of the statistics of this layer alone, none by default
+        private protected virtual IEnumerable<double[]> OwnStatisticsBlocks()
+        {
+            return Enumerable.Empty<double[]>();
         }
 
         // True if the other layer has the same type, sizes and activation, i.e. its

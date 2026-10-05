@@ -29,7 +29,7 @@ namespace NeuralNetwork.Tests
         }
 
         // A vertical or a horizontal bar on a noisy 6x6 image
-        static List<(double[] input, double[] target)> BarImages(int count, int seed)
+        internal static List<(double[] input, double[] target)> BarImages(int count, int seed)
         {
             var random = new Random(seed);
             var data = new List<(double[], double[])>();
@@ -256,7 +256,7 @@ namespace NeuralNetwork.Tests
             var json = original.ToJson();
             var loaded = NN.FromJson(json);
 
-            Assert.Contains("\"FormatVersion\": 3", json);
+            Assert.Contains("\"FormatVersion\": 1", json);
             Assert.Contains("\"CONV2D\"", json);
             Assert.Contains("\"MAXPOOL2D\"", json);
             Assert.True(TestHelpers.SameOutputs(inputs.Select(original.Forward).ToArray(), inputs.Select(loaded.Forward).ToArray()));
@@ -285,32 +285,20 @@ namespace NeuralNetwork.Tests
                                                 data.Select(d => loaded.Forward(d.Item1)).ToArray()));
         }
 
-        // Networks of dense layers only keep the old format: readable by older builds
+        // A dense layer has no layer type in the file, and a layer without one is dense
         [Fact]
-        public void DenseNetworksStayInTheirOldFormat()
+        public void DenseLayersAreWrittenWithoutATypeAndReadAsDense()
         {
             var json = TestHelpers.CreateXorNetwork().ToJson();
 
-            Assert.Contains("\"FormatVersion\": 1", json);
             Assert.DoesNotContain("\"Type\"", json);
-        }
-
-        [Fact]
-        public void FilesWithoutLayerTypesAreDense()
-        {
-            var model = JsonNode.Parse(TestHelpers.CreateXorNetwork().ToJson()).AsObject();
-            model["FormatVersion"] = 3;
-
-            var loaded = NN.FromJson(model.ToJsonString());
-
-            Assert.IsType<DenseLayer>(loaded.FirstLayer);
+            Assert.IsType<DenseLayer>(NN.FromJson(json).FirstLayer);
         }
 
         public static IEnumerable<object[]> InvalidModels()
         {
             static object[] Case(string name, Action<JsonObject> change) => new object[] { name, change };
 
-            yield return Case("convolution in version 2", m => m["FormatVersion"] = 2);
             yield return Case("unknown layer type", m => m["Layers"][0]["Type"] = "RECURRENT");
             yield return Case("numeric layer type", m => m["Layers"][0]["Type"] = 1);
             yield return Case("missing kernel size", m => m["Layers"][0].AsObject().Remove("KernelSize"));

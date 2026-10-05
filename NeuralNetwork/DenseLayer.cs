@@ -72,7 +72,7 @@ namespace NeuralNetwork
         }
 
         // inputs: (NumberOfInputs x B), one sample per column
-        private protected override Matrix ForwardCore(Matrix inputs)
+        private protected override Matrix ForwardCore(Matrix inputs, bool training)
         {
             _inputCache = inputs;
             _preActivationCache = Matrix.Dot(_weights, inputs);

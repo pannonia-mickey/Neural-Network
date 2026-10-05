@@ -24,7 +24,32 @@ namespace NeuralNetwork
         // one matrix (see Layer). A mini-batch is processed in chunks of this size, so a
         // large batch (e.g. the whole training set) does not allocate huge matrices; the
         // gradients are summed over the chunks, so the update is the same.
+        // The exception is a batch normalization layer: its statistics are those of one
+        // chunk ("ghost batch normalization"), so the chunk size is part of what it computes.
         const int CHUNK_SIZE = 64;
+
+        // Splits `total` samples, the first at index `first`, into the fewest chunks of at
+        // most CHUNK_SIZE, as equal in size as possible (sizes differ by at most one):
+        // 129 samples give 43 + 43 + 43, not 64 + 64 + 1. A chunk of one sample would have
+        // no batch statistics for a batch normalization layer.
+        private static IEnumerable<(int start, int count)> Chunks(int first, int total)
+        {
+            if (total <= 0)
+            {
+                yield break;
+            }
+
+            int chunks = (total + CHUNK_SIZE - 1) / CHUNK_SIZE;
+            int size = total / chunks;
+            int larger = total % chunks; // the first `larger` chunks have one more sample
+            int start = first;
+            for (int i = 0; i < chunks; i++)
+            {
+                int count = size + (i < larger ? 1 : 0);
+                yield return (start, count);
+                start += count;
+            }
+        }
 
         private readonly Layer _layer; // First layer of the linked layer chain
         // Non-null if the output layer receives the fused dL/dz instead of dL/da (see HasFusedOutputGradient)
@@ -315,13 +340,11 @@ namespace NeuralNetwork
 
                     // Every sample adds its gradient to the layers' accumulators,
                     // the parameters are updated only once per mini-batch
-                    for (var chunkStart = batchStart; chunkStart < batchEnd; chunkStart += CHUNK_SIZE)
+                    foreach (var (start, count) in Chunks(batchStart, batchEnd - batchStart))
                     {
-                        var count = Math.Min(CHUNK_SIZE, batchEnd - chunkStart);
-                        var start = chunkStart;
                         var inputs = Matrix.FromColumns(_layer.NumberOfInputs, count, j => trainingData[order[start + j]].input);
                         var targets = Matrix.FromColumns(_layer.NetworkOutputs, count, j => trainingData[order[start + j]].target);
-                        var outputs = _layer.Forward(inputs, dropout);
+                        var outputs = _layer.Forward(inputs, dropout, training: true);
 
                         for (var j = 0; j < count; j++)
                         {
@@ -405,11 +428,9 @@ namespace NeuralNetwork
                 return;
             }
 
-            for (var chunkStart = 0; chunkStart < batch.Count; chunkStart += CHUNK_SIZE)
+            foreach (var (start, count) in Chunks(0, batch.Count))
             {
-                var count = Math.Min(CHUNK_SIZE, batch.Count - chunkStart);
-                var start = chunkStart;
-                _layer.Forward(Matrix.FromColumns(_layer.NumberOfInputs, count, j => batch[start + j].input));
+                _layer.Forward(Matrix.FromColumns(_layer.NumberOfInputs, count, j => batch[start + j].input), 0.0, training: true);
                 _layer.Backpropagate(Matrix.FromColumns(_layer.NetworkOutputs, count, j => batch[start + j].outputGradient), outputGradientsArePreActivation);
             }
 
@@ -453,11 +474,9 @@ namespace NeuralNetwork
 
             var chunks = new List<(Layer.ForwardCache cache, int start, int count)>();
             var outputs = new double[inputs.Count][];
-            for (var chunkStart = 0; chunkStart < inputs.Count; chunkStart += CHUNK_SIZE)
+            foreach (var (start, count) in Chunks(0, inputs.Count))
             {
-                var count = Math.Min(CHUNK_SIZE, inputs.Count - chunkStart);
-                var start = chunkStart;
-                _layer.Forward(Matrix.FromColumns(_layer.NumberOfInputs, count, j => inputs[start + j]), dropout)
+                _layer.Forward(Matrix.FromColumns(_layer.NumberOfInputs, count, j => inputs[start + j]), dropout, training: true)
                       .CopyColumnsTo(outputs, start);
                 chunks.Add((_layer.CaptureForwardCache(), start, count));
             }

@@ -28,6 +28,9 @@ namespace NeuralNetwork
         DENSE,
         CONV2D,
         MAXPOOL2D,
+        AVGPOOL2D,
+        FLATTEN,
+        BATCHNORM,
     };
 
     // The properties that a layer type needs are required for that type (see
@@ -35,14 +38,20 @@ namespace NeuralNetwork
     // a missing one is noticed instead of silently becoming 0 or the first enum value.
     internal sealed class LayerModel
     {
-        // Absent for a dense layer: the files of format versions 1 and 2 have only those
+        // Absent for a dense layer
         public LayerType? Type { get; set; }
         public ActivationType? Activation { get; set; }
         // Weights[output][input]; for a convolution Weights[output channel][patch element],
-        // the patch element is (input channel, ky, kx), see Conv2DLayer
+        // the patch element is (input channel, ky, kx), see Conv2DLayer; for a batch
+        // normalization Weights[feature][0] is the scale gamma and Bias[feature] the shift
         public double[][] Weights { get; set; }
         public double[] Bias { get; set; }
-        // The shape of the input image of a convolution or pooling layer
+        // The inference statistics of a batch normalization, one value per feature. Not
+        // parameters, but the output of a loaded network needs them.
+        public double[] RunningMean { get; set; }
+        public double[] RunningVariance { get; set; }
+        // The shape of the input image of a convolution, pooling or flatten layer, and of a
+        // batch normalization of an image (absent for one of a vector)
         public int? Channels { get; set; }
         public int? Height { get; set; }
         public int? Width { get; set; }
@@ -54,26 +63,9 @@ namespace NeuralNetwork
 
     internal static class NetworkSerializer
     {
-        // Version history:
-        // 1: the original format
-        // 2: adds the HUBER loss
-        // 3: adds the layer types CONV2D and MAXPOOL2D (the layer property "Type")
-        // A model is written with the oldest version that can represent it, so builds that
-        // only know version 1 can still read every network that does not use the new
-        // features, and reject the others with "Unsupported format version" instead of a
-        // confusing parse error. Reading accepts every version up to FORMAT_VERSION.
-        const int FORMAT_VERSION = 3;
-        const int MIN_FORMAT_VERSION = 1;
-
-        // The oldest format version that can represent the model
-        private static int RequiredVersion(LossType loss, IEnumerable<LayerType> layerTypes)
-        {
-            if (layerTypes.Any(type => type != LayerType.DENSE))
-            {
-                return 3;
-            }
-            return loss == LossType.HUBER ? 2 : 1;
-        }
+        // The one format there is. A file with another version is rejected with
+        // "Unsupported format version" instead of a confusing parse error.
+        const int FORMAT_VERSION = 1;
 
         private static LayerType TypeOf(LayerModel layer)
         {
@@ -101,7 +93,7 @@ namespace NeuralNetwork
 
             var model = new NetworkModel
             {
-                FormatVersion = RequiredVersion(network.LossType, layers.Select(TypeOf)),
+                FormatVersion = FORMAT_VERSION,
                 Loss = network.LossType,
                 Optimizer = network.OptimizerType,
                 LearningRate = network.LearningRate,
@@ -137,18 +129,47 @@ namespace NeuralNetwork
                         Padding = conv.Padding,
                     };
                 case MaxPool2DLayer pool:
+                    return PoolModel(LayerType.MAXPOOL2D, pool);
+                case AvgPool2DLayer pool:
+                    return PoolModel(LayerType.AVGPOOL2D, pool);
+                case FlattenLayer flatten:
                     return new LayerModel
                     {
-                        Type = LayerType.MAXPOOL2D,
-                        Channels = pool.InputShape.Channels,
-                        Height = pool.InputShape.Height,
-                        Width = pool.InputShape.Width,
-                        PoolSize = pool.PoolSize,
-                        Stride = pool.Stride,
+                        Type = LayerType.FLATTEN,
+                        Channels = flatten.InputShape.Channels,
+                        Height = flatten.InputShape.Height,
+                        Width = flatten.InputShape.Width,
+                    };
+                case BatchNormLayer norm:
+                    return new LayerModel
+                    {
+                        Type = LayerType.BATCHNORM,
+                        Activation = norm.ActivationType,
+                        Weights = ToJagged(norm.Weights),
+                        Bias = norm.Bias.ConvertToArray(),
+                        RunningMean = norm.RunningMean,
+                        RunningVariance = norm.RunningVariance,
+                        // A vector has no image shape
+                        Channels = norm.IsImage ? norm.InputShape.Channels : null,
+                        Height = norm.IsImage ? norm.InputShape.Height : null,
+                        Width = norm.IsImage ? norm.InputShape.Width : null,
                     };
                 default:
                     throw new NotSupportedException($"Serializing a {layer.GetType().Name} is not supported.");
             }
+        }
+
+        private static LayerModel PoolModel(LayerType type, Pool2DLayer pool)
+        {
+            return new LayerModel
+            {
+                Type = type,
+                Channels = pool.InputShape.Channels,
+                Height = pool.InputShape.Height,
+                Width = pool.InputShape.Width,
+                PoolSize = pool.PoolSize,
+                Stride = pool.Stride,
+            };
         }
 
         public static NeuralNetwork FromJson(string json)
@@ -211,12 +232,29 @@ namespace NeuralNetwork
                     return new Conv2DLayer(inputShape, layerModel.KernelSize.Value, layerModel.Stride.Value, layerModel.Padding.Value,
                                            weights, bias, layerModel.Activation.Value, optimizer, next);
                 }
-                default:
+                case LayerType.MAXPOOL2D:
+                    return new MaxPool2DLayer(ImageShapeOf(layerModel), layerModel.PoolSize.Value, layerModel.Stride.Value, next);
+                case LayerType.AVGPOOL2D:
+                    return new AvgPool2DLayer(ImageShapeOf(layerModel), layerModel.PoolSize.Value, layerModel.Stride.Value, next);
+                case LayerType.FLATTEN:
+                    return new FlattenLayer(ImageShapeOf(layerModel), next);
+                case LayerType.BATCHNORM:
                 {
-                    var inputShape = new ImageShape(layerModel.Channels.Value, layerModel.Height.Value, layerModel.Width.Value);
-                    return new MaxPool2DLayer(inputShape, layerModel.PoolSize.Value, layerModel.Stride.Value, next);
+                    var (weights, bias, optimizer) = BuildParameters(layerModel, model);
+                    // Without an image shape the layer normalizes a vector with one scale per feature
+                    bool isImage = layerModel.Channels != null;
+                    var shape = isImage ? ImageShapeOf(layerModel) : new ImageShape(weights.Rows, 1, 1);
+                    return new BatchNormLayer(shape, isImage, weights, bias, layerModel.RunningMean, layerModel.RunningVariance,
+                                              layerModel.Activation.Value, optimizer, next);
                 }
+                default:
+                    throw new InvalidDataException($"Unknown layer type {TypeOf(layerModel)}.");
             }
+        }
+
+        private static ImageShape ImageShapeOf(LayerModel layerModel)
+        {
+            return new ImageShape(layerModel.Channels.Value, layerModel.Height.Value, layerModel.Width.Value);
         }
 
         private static (Matrix weights, Matrix bias, IOptimizer optimizer) BuildParameters(LayerModel layerModel, NetworkModel model)
@@ -233,9 +271,9 @@ namespace NeuralNetwork
             {
                 throw new InvalidDataException("The neural network JSON is empty.");
             }
-            if (model.FormatVersion < MIN_FORMAT_VERSION || model.FormatVersion > FORMAT_VERSION)
+            if (model.FormatVersion != FORMAT_VERSION)
             {
-                throw new InvalidDataException($"Unsupported format version {model.FormatVersion}, expected {MIN_FORMAT_VERSION} to {FORMAT_VERSION}.");
+                throw new InvalidDataException($"Unsupported format version {model.FormatVersion}, expected {FORMAT_VERSION}.");
             }
             if (model.Layers == null || model.Layers.Count == 0)
             {
@@ -244,12 +282,6 @@ namespace NeuralNetwork
             if (model.Layers.Any(layer => layer == null))
             {
                 throw new InvalidDataException("The neural network has an empty layer entry.");
-            }
-
-            int requiredVersion = RequiredVersion(model.Loss, model.Layers.Select(TypeOf));
-            if (model.FormatVersion < requiredVersion)
-            {
-                throw new InvalidDataException($"This network needs format version {requiredVersion} (loss {model.Loss} or its layer types), the file has version {model.FormatVersion}.");
             }
 
             for (int i = 0; i < model.Layers.Count; i++)
@@ -267,9 +299,17 @@ namespace NeuralNetwork
                                           (nameof(layer.Stride), layer.Stride), (nameof(layer.Padding), layer.Padding));
                         break;
                     case LayerType.MAXPOOL2D:
+                    case LayerType.AVGPOOL2D:
                         RequireProperties(i, "pooling", (nameof(layer.Channels), layer.Channels), (nameof(layer.Height), layer.Height),
                                           (nameof(layer.Width), layer.Width), (nameof(layer.PoolSize), layer.PoolSize),
                                           (nameof(layer.Stride), layer.Stride));
+                        break;
+                    case LayerType.FLATTEN:
+                        RequireProperties(i, "flatten", (nameof(layer.Channels), layer.Channels), (nameof(layer.Height), layer.Height),
+                                          (nameof(layer.Width), layer.Width));
+                        break;
+                    case LayerType.BATCHNORM:
+                        ValidateBatchNorm(i, layer);
                         break;
                 }
             }
@@ -283,6 +323,43 @@ namespace NeuralNetwork
                 {
                     throw new InvalidDataException($"Layer {index} is a {kind} layer without the property {name}.");
                 }
+            }
+        }
+
+        private static void ValidateBatchNorm(int index, LayerModel layer)
+        {
+            ValidateParameters(index, layer);
+
+            var features = layer.Weights.Length;
+            if (layer.Weights[0].Length != 1)
+            {
+                throw new InvalidDataException($"Layer {index} is a batch normalization layer with {layer.Weights[0].Length} scale values per feature, expected 1.");
+            }
+            if (layer.RunningMean == null || layer.RunningMean.Length != features)
+            {
+                throw new InvalidDataException($"Layer {index} has {layer.RunningMean?.Length ?? 0} running means, expected {features}.");
+            }
+            if (layer.RunningVariance == null || layer.RunningVariance.Length != features)
+            {
+                throw new InvalidDataException($"Layer {index} has {layer.RunningVariance?.Length ?? 0} running variances, expected {features}.");
+            }
+            // Written as a negated range check so that NaN is rejected too. Unlike the weights,
+            // the statistics are not allowed to be NaN or infinite: every inference output
+            // of the layer would be NaN, and a variance must be a finite non-negative number.
+            if (layer.RunningMean.Any(mean => !double.IsFinite(mean)))
+            {
+                throw new InvalidDataException($"Layer {index} has a running mean that is not a finite number.");
+            }
+            if (layer.RunningVariance.Any(variance => !(double.IsFinite(variance) && variance >= 0.0)))
+            {
+                throw new InvalidDataException($"Layer {index} has a running variance that is not a finite non-negative number.");
+            }
+
+            // The image shape is all or nothing: a vector has none, an image all three
+            int shapeProperties = new[] { layer.Channels, layer.Height, layer.Width }.Count(value => value != null);
+            if (shapeProperties != 0 && shapeProperties != 3)
+            {
+                throw new InvalidDataException($"Layer {index} is a batch normalization layer with only some of Channels, Height and Width.");
             }
         }
 

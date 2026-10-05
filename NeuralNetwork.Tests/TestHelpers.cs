@@ -81,6 +81,56 @@ namespace NeuralNetwork.Tests
             return maxError;
         }
 
+        // Like MaxGradientError for a whole batch at once, for the layers whose output for one
+        // sample depends on the others (batch normalization with training = true). The loss
+        // is the sum of the reference losses of the columns, the gradient is checked with
+        // respect to every element of the batch matrix.
+        // dropout: the seed is reset before every pass, so all of them use the same masks
+        public static double MaxBatchGradientError(Layer layer, LossType lossType, double[][] inputs, double[][] targets,
+                                                   bool training, bool fused = false, double dropout = 0.0)
+        {
+            Matrix Batch(double[][] columns) => Matrix.FromColumns(columns[0].Length, columns.Length, j => columns[j]);
+
+            Matrix Run(double[][] columns)
+            {
+                if (dropout > 0.0)
+                {
+                    RandomGen.SetSeed(42);
+                }
+                return layer.Forward(Batch(columns), dropout, training);
+            }
+
+            double Loss(double[][] columns)
+            {
+                var output = Run(columns);
+                return Enumerable.Range(0, columns.Length).Sum(j => ReferenceLoss(lossType, output.Column(j), targets[j]));
+            }
+
+            var outputs = Run(inputs);
+            var targetMatrix = Batch(targets);
+            var lossFunction = LossFunctionFactory.Get(lossType);
+            var dError = fused ? NN.FusedOutputGradient(lossFunction, outputs, targetMatrix) : lossFunction.Gradient(outputs, targetMatrix);
+            var analytic = layer.Backpropagate(dError, fused);
+
+            double maxError = 0.0;
+            for (int j = 0; j < inputs.Length; j++)
+            {
+                for (int i = 0; i < inputs[j].Length; i++)
+                {
+                    const double h = 1e-6;
+                    var plus = inputs.Select(c => (double[])c.Clone()).ToArray();
+                    var minus = inputs.Select(c => (double[])c.Clone()).ToArray();
+                    plus[j][i] += h;
+                    minus[j][i] -= h;
+
+                    var numeric = (Loss(plus) - Loss(minus)) / (2 * h);
+                    var error = Math.Abs(numeric - analytic[i, j]) / Math.Max(1e-9, Math.Abs(numeric) + Math.Abs(analytic[i, j]));
+                    maxError = Math.Max(maxError, error);
+                }
+            }
+            return maxError;
+        }
+
         // Every weight and bias of the network, the layers without parameters are skipped
         public static IEnumerable<(Matrix matrix, int row, int col)> AllParameters(NN network)
         {
@@ -106,12 +156,29 @@ namespace NeuralNetwork.Tests
         // One full-batch SGD step with the given samples must move every parameter along the
         // gradient of the mean cost, which is checked against the central finite difference
         // of the reference loss. The network must use SGD with the given learning rate.
+        // batchStatistics: the network has a batch normalization layer, whose training step
+        // uses the statistics of the batch. The cost is then the one of a single training
+        // pass over all samples, which must fit in one chunk (at most 64).
+        // dropout: the step is taken with that dropout. Train and the cost both start from the
+        // same seed, so they draw the same masks (one chunk, no shuffling), and the mean cost
+        // of the masked network is what the step must be the gradient of.
         public static void AssertTrainStepFollowsTheCostGradient(NN network, LossType lossType,
-            List<(double[] input, double[] target)> samples, double learningRate, double maxRelativeError = 1e-5)
+            List<(double[] input, double[] target)> samples, double learningRate, double maxRelativeError = 1e-5,
+            bool batchStatistics = false, double dropout = 0.0)
         {
+            Assert.True((!batchStatistics && dropout == 0.0) || samples.Count <= 64, "The batch statistics and the masks are per chunk of 64 samples.");
+
             double Cost()
             {
-                return samples.Average(s => ReferenceLoss(lossType, network.Forward(s.input), s.target));
+                if (!batchStatistics && dropout == 0.0)
+                {
+                    return samples.Average(s => ReferenceLoss(lossType, network.Forward(s.input), s.target));
+                }
+
+                RandomGen.SetSeed(42);
+                var outputs = network.FirstLayer.Forward(
+                    Matrix.FromColumns(network.FirstLayer.NumberOfInputs, samples.Count, j => samples[j].input), dropout, training: true);
+                return samples.Select((s, j) => ReferenceLoss(lossType, outputs.Column(j), s.target)).Average();
             }
 
             var parameters = AllParameters(network).ToList();
@@ -128,14 +195,19 @@ namespace NeuralNetwork.Tests
             }).ToList();
             var before = parameters.Select(p => p.matrix[p.row, p.col]).ToList();
 
-            network.Train(samples, 1);
+            RandomGen.SetSeed(42);
+            network.Train(samples, 1, dropout);
 
             for (int i = 0; i < parameters.Count; i++)
             {
                 var p = parameters[i];
                 var analytic = (before[i] - p.matrix[p.row, p.col]) / learningRate;
                 var error = Math.Abs(numeric[i] - analytic) / Math.Max(1e-8, Math.Abs(numeric[i]) + Math.Abs(analytic));
-                Assert.True(error < maxRelativeError, $"parameter {i}: numeric {numeric[i]}, analytic {analytic}");
+                // A gradient that is exactly zero (the bias in front of a batch normalization is
+                // cancelled by its mean subtraction) has only the rounding noise of the finite
+                // difference (~1e-16 / h) as its numeric value, which a relative error exaggerates
+                Assert.True(error < maxRelativeError || Math.Abs(numeric[i] - analytic) < 1e-9,
+                    $"parameter {i}: numeric {numeric[i]}, analytic {analytic}");
             }
         }
 
