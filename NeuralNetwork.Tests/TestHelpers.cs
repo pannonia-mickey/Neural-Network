@@ -7,6 +7,12 @@ namespace NeuralNetwork.Tests
 {
     internal static class TestHelpers
     {
+        // The tests that look at weights, biases or the optimizer work on dense layers
+        public static DenseLayer AsDense(this Layer layer)
+        {
+            return (DenseLayer)layer;
+        }
+
         public static readonly List<(double[] input, double[] target)> XorOneHot = new()
         {
             (new double[] { 0, 0 }, new double[] { 0, 1 }),
@@ -75,10 +81,68 @@ namespace NeuralNetwork.Tests
             return maxError;
         }
 
+        // Every weight and bias of the network, the layers without parameters are skipped
+        public static IEnumerable<(Matrix matrix, int row, int col)> AllParameters(NN network)
+        {
+            for (var layer = network.FirstLayer; layer != null; layer = layer.Next)
+            {
+                if (layer is not ParametricLayer parametric)
+                {
+                    continue;
+                }
+                foreach (var matrix in new[] { parametric.Weights, parametric.Bias })
+                {
+                    for (int row = 0; row < matrix.Rows; row++)
+                    {
+                        for (int col = 0; col < matrix.Columns; col++)
+                        {
+                            yield return (matrix, row, col);
+                        }
+                    }
+                }
+            }
+        }
+
+        // One full-batch SGD step with the given samples must move every parameter along the
+        // gradient of the mean cost, which is checked against the central finite difference
+        // of the reference loss. The network must use SGD with the given learning rate.
+        public static void AssertTrainStepFollowsTheCostGradient(NN network, LossType lossType,
+            List<(double[] input, double[] target)> samples, double learningRate, double maxRelativeError = 1e-5)
+        {
+            double Cost()
+            {
+                return samples.Average(s => ReferenceLoss(lossType, network.Forward(s.input), s.target));
+            }
+
+            var parameters = AllParameters(network).ToList();
+            var numeric = parameters.Select(p =>
+            {
+                const double h = 1e-6;
+                var value = p.matrix[p.row, p.col];
+                p.matrix[p.row, p.col] = value + h;
+                var plus = Cost();
+                p.matrix[p.row, p.col] = value - h;
+                var minus = Cost();
+                p.matrix[p.row, p.col] = value;
+                return (plus - minus) / (2 * h);
+            }).ToList();
+            var before = parameters.Select(p => p.matrix[p.row, p.col]).ToList();
+
+            network.Train(samples, 1);
+
+            for (int i = 0; i < parameters.Count; i++)
+            {
+                var p = parameters[i];
+                var analytic = (before[i] - p.matrix[p.row, p.col]) / learningRate;
+                var error = Math.Abs(numeric[i] - analytic) / Math.Max(1e-8, Math.Abs(numeric[i]) + Math.Abs(analytic));
+                Assert.True(error < maxRelativeError, $"parameter {i}: numeric {numeric[i]}, analytic {analytic}");
+            }
+        }
+
         public static NN CreateXorNetwork(OptimizerType optimizerType = OptimizerType.ADAM, double? learningRate = 0.01)
         {
             return new NN(
-                new Layer(2, ActivationType.LEAKY_RELU, 4)
+                new DenseLayer(2, ActivationType.LEAKY_RELU, 4)
                     .AddLayer(ActivationType.LEAKY_RELU, 8)
                     .AddLayer(ActivationType.SOFTMAX, 2),
                 LossType.MULTICLASS_CROSS_ENTROPY, optimizerType, learningRate);

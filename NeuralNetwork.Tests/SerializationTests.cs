@@ -26,7 +26,7 @@ namespace NeuralNetwork.Tests
             Assert.Equal(LossType.MULTICLASS_CROSS_ENTROPY, loaded.LossType);
             Assert.Equal(OptimizerType.ADAM, loaded.OptimizerType);
             Assert.Equal(0.02, loaded.LearningRate);
-            Assert.Equal(0.02, ((OptimizerBase)loaded.FirstLayer.Optimizer).LearningRate);
+            Assert.Equal(0.02, ((OptimizerBase)loaded.FirstLayer.AsDense().Optimizer).LearningRate);
             Assert.Equal(json, loaded.ToJson());
         }
 
@@ -34,7 +34,7 @@ namespace NeuralNetwork.Tests
         public void RoundTripKeepsEveryActivationType()
         {
             RandomGen.SetSeed(2);
-            var layer = new Layer(3, ActivationType.LINEAR, 4);
+            var layer = new DenseLayer(3, ActivationType.LINEAR, 4);
             foreach (var activation in Enum.GetValues<ActivationType>().Skip(1))
             {
                 layer.AddLayer(activation, 4);
@@ -46,7 +46,7 @@ namespace NeuralNetwork.Tests
             var types = new List<ActivationType>();
             for (var l = loaded.FirstLayer; l != null; l = l.Next)
             {
-                types.Add(l.ActivationType);
+                types.Add(l.AsDense().ActivationType);
             }
             Assert.Equal(Enum.GetValues<ActivationType>(), types);
             var input = new[] { 0.3, -1.2, 2.5 };
@@ -156,7 +156,7 @@ namespace NeuralNetwork.Tests
         [Fact]
         public void HuberNetworkUsesFormatVersion2AndRoundTrips()
         {
-            var original = new NN(new Layer(2, ActivationType.RELU, 3).AddLayer(ActivationType.LINEAR, 1), LossType.HUBER, OptimizerType.SGD);
+            var original = new NN(new DenseLayer(2, ActivationType.RELU, 3).AddLayer(ActivationType.LINEAR, 1), LossType.HUBER, OptimizerType.SGD);
 
             var json = original.ToJson();
             var loaded = NN.FromJson(json);
@@ -171,13 +171,13 @@ namespace NeuralNetwork.Tests
         public void NonFiniteWeightsRoundTrip()
         {
             var original = TestHelpers.CreateXorNetwork();
-            original.FirstLayer.Weights[0, 0] = double.NaN;
-            original.FirstLayer.Weights[0, 1] = double.PositiveInfinity;
+            original.FirstLayer.AsDense().Weights[0, 0] = double.NaN;
+            original.FirstLayer.AsDense().Weights[0, 1] = double.PositiveInfinity;
 
             var loaded = NN.FromJson(original.ToJson());
 
-            Assert.True(double.IsNaN(loaded.FirstLayer.Weights[0, 0]));
-            Assert.Equal(double.PositiveInfinity, loaded.FirstLayer.Weights[0, 1]);
+            Assert.True(double.IsNaN(loaded.FirstLayer.AsDense().Weights[0, 0]));
+            Assert.Equal(double.PositiveInfinity, loaded.FirstLayer.AsDense().Weights[0, 1]);
         }
 
         [Fact]
@@ -190,7 +190,7 @@ namespace NeuralNetwork.Tests
         {
             static object[] Case(string name, Action<JsonObject> change) => new object[] { name, change };
 
-            yield return Case("unsupported version", m => m["FormatVersion"] = 3);
+            yield return Case("unsupported version", m => m["FormatVersion"] = 4);
             yield return Case("version too old", m => m["FormatVersion"] = 0);
             yield return Case("Huber in version 1", m => m["Loss"] = "HUBER");
             yield return Case("missing loss", m => m.Remove("Loss"));

@@ -8,7 +8,7 @@ namespace NeuralNetwork.Tests
         public void MaskDropsTheGivenFractionAndKeepsTheExpectedValue(double dropout)
         {
             RandomGen.SetSeed(7);
-            var layer = new Layer(1, ActivationType.LINEAR, 10000).AddLayer(ActivationType.LINEAR, 1);
+            var layer = new DenseLayer(1, ActivationType.LINEAR, 10000).AddLayer(ActivationType.LINEAR, 1);
 
             layer.Forward(Matrix.ConvertToMatrix(new[] { 1.0 }), dropout);
             var mask = layer.DropoutMask.ConvertToArray();
@@ -21,7 +21,7 @@ namespace NeuralNetwork.Tests
         [Fact]
         public void NoMaskWithoutDropout()
         {
-            var layer = new Layer(1, ActivationType.LINEAR, 4).AddLayer(ActivationType.LINEAR, 1);
+            var layer = new DenseLayer(1, ActivationType.LINEAR, 4).AddLayer(ActivationType.LINEAR, 1);
 
             layer.Forward(Matrix.ConvertToMatrix(new[] { 1.0 }));
 
@@ -33,7 +33,7 @@ namespace NeuralNetwork.Tests
         [InlineData(1.0)]
         public void DropoutOutsideRangeThrows(double dropout)
         {
-            var layer = new Layer(1, ActivationType.LINEAR, 1);
+            var layer = new DenseLayer(1, ActivationType.LINEAR, 1);
 
             Assert.Throws<ArgumentOutOfRangeException>(() => layer.Forward(Matrix.ConvertToMatrix(new[] { 1.0 }), dropout));
         }

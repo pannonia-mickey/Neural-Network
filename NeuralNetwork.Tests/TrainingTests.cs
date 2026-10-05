@@ -50,7 +50,7 @@ namespace NeuralNetwork.Tests
         public void LearnsXorWithSigmoidAndBinaryCrossEntropy()
         {
             RandomGen.SetSeed(1);
-            var network = new NN(new Layer(2, ActivationType.LEAKY_RELU, 8).AddLayer(ActivationType.SIGMOID, 1),
+            var network = new NN(new DenseLayer(2, ActivationType.LEAKY_RELU, 8).AddLayer(ActivationType.SIGMOID, 1),
                                  LossType.BINARY_CROSS_ENTROPY, OptimizerType.ADAM, 0.01);
             var data = TestHelpers.XorOneHot.Select(d => (d.input, new[] { d.target[0] })).ToList();
 
@@ -68,7 +68,7 @@ namespace NeuralNetwork.Tests
         public void LearnsRingsWithMiniBatches(int batchSize)
         {
             RandomGen.SetSeed(5);
-            var network = new NN(new Layer(2, ActivationType.LEAKY_RELU, 16)
+            var network = new NN(new DenseLayer(2, ActivationType.LEAKY_RELU, 16)
                                      .AddLayer(ActivationType.LEAKY_RELU, 16)
                                      .AddLayer(ActivationType.SOFTMAX, 2),
                                  LossType.MULTICLASS_CROSS_ENTROPY, OptimizerType.ADAM, 0.01);
@@ -93,7 +93,7 @@ namespace NeuralNetwork.Tests
         [Fact]
         public void TrainingStopsEarlyWhenTheCostConverges()
         {
-            var network = new NN(new Layer(2, ActivationType.LINEAR, 2), LossType.MSE, OptimizerType.SGD);
+            var network = new NN(new DenseLayer(2, ActivationType.LINEAR, 2), LossType.MSE, OptimizerType.SGD);
             var input = new double[] { 0.5, -0.5 };
             // The target is the current output, so the gradient is zero and the cost does not change
             var data = new List<(double[], double[])> { (input, network.Forward(input)) };
@@ -120,16 +120,16 @@ namespace NeuralNetwork.Tests
         // Single linear layer with fixed parameters, trained with plain SGD on MSE
         static NN LinearSgdNetwork()
         {
-            var network = new NN(new Layer(2, ActivationType.LINEAR, 1), LossType.MSE, OptimizerType.SGD, SgdLearningRate);
-            network.FirstLayer.Weights[0, 0] = 0.5;
-            network.FirstLayer.Weights[0, 1] = -0.3;
-            network.FirstLayer.Bias[0, 0] = 0.1;
+            var network = new NN(new DenseLayer(2, ActivationType.LINEAR, 1), LossType.MSE, OptimizerType.SGD, SgdLearningRate);
+            network.FirstLayer.AsDense().Weights[0, 0] = 0.5;
+            network.FirstLayer.AsDense().Weights[0, 1] = -0.3;
+            network.FirstLayer.AsDense().Bias[0, 0] = 0.1;
             return network;
         }
 
         static double[] Parameters(NN network)
         {
-            var layer = network.FirstLayer;
+            var layer = network.FirstLayer.AsDense();
             return new[] { layer.Weights[0, 0], layer.Weights[0, 1], layer.Bias[0, 0] };
         }
 

@@ -17,9 +17,9 @@ namespace NeuralNetwork.Tests
         [Fact]
         public void NonPositiveLayerSizesThrow()
         {
-            Assert.Throws<ArgumentOutOfRangeException>(() => new Layer(0, ActivationType.RELU, 2));
-            Assert.Throws<ArgumentOutOfRangeException>(() => new Layer(2, ActivationType.RELU, -1));
-            Assert.Throws<ArgumentOutOfRangeException>(() => new Layer(2, ActivationType.RELU, 2).AddLayer(ActivationType.RELU, 0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new DenseLayer(0, ActivationType.RELU, 2));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new DenseLayer(2, ActivationType.RELU, -1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new DenseLayer(2, ActivationType.RELU, 2).AddLayer(ActivationType.RELU, 0));
         }
 
         [Fact]
@@ -82,7 +82,7 @@ namespace NeuralNetwork.Tests
         public void DivergedTrainingReturnsNaN()
         {
             RandomGen.SetSeed(5);
-            var network = new NN(new Layer(1, ActivationType.LINEAR, 1), LossType.MSE, OptimizerType.SGD, 1.0);
+            var network = new NN(new DenseLayer(1, ActivationType.LINEAR, 1), LossType.MSE, OptimizerType.SGD, 1.0);
             var data = new List<(double[], double[])> { (new double[] { 1e300 }, new double[] { 0 }) };
 
             Assert.True(double.IsNaN(network.Train(data, 5)));
@@ -99,7 +99,7 @@ namespace NeuralNetwork.Tests
         public void LayerOptimizeRejectsInvalidArguments(double batchSize, double gradientClipValue)
         {
             RandomGen.SetSeed(6);
-            var layer = new Layer(2, ActivationType.TANH, 3).AddLayer(ActivationType.LINEAR, 1);
+            var layer = new DenseLayer(2, ActivationType.TANH, 3).AddLayer(ActivationType.LINEAR, 1);
             layer.SetOptimizer(OptimizerType.SGD, 0.1);
             var reference = layer.Clone();
             foreach (var l in new[] { layer, reference })
@@ -213,11 +213,11 @@ namespace NeuralNetwork.Tests
         [Fact]
         public void SoftUpdateChecksTheWholeArchitectureBeforeChangingAnything()
         {
-            var target = new NN(new Layer(2, ActivationType.RELU, 4).AddLayer(ActivationType.TANH, 2), LossType.MSE, OptimizerType.SGD);
+            var target = new NN(new DenseLayer(2, ActivationType.RELU, 4).AddLayer(ActivationType.TANH, 2), LossType.MSE, OptimizerType.SGD);
             var before = target.GetWeightsFlattened();
-            var differentShape = new NN(new Layer(2, ActivationType.RELU, 4).AddLayer(ActivationType.TANH, 3), LossType.MSE, OptimizerType.SGD);
-            var differentActivation = new NN(new Layer(2, ActivationType.RELU, 4).AddLayer(ActivationType.SIGMOID, 2), LossType.MSE, OptimizerType.SGD);
-            var moreLayers = new NN(new Layer(2, ActivationType.RELU, 4).AddLayer(ActivationType.TANH, 2).AddLayer(ActivationType.TANH, 2), LossType.MSE, OptimizerType.SGD);
+            var differentShape = new NN(new DenseLayer(2, ActivationType.RELU, 4).AddLayer(ActivationType.TANH, 3), LossType.MSE, OptimizerType.SGD);
+            var differentActivation = new NN(new DenseLayer(2, ActivationType.RELU, 4).AddLayer(ActivationType.SIGMOID, 2), LossType.MSE, OptimizerType.SGD);
+            var moreLayers = new NN(new DenseLayer(2, ActivationType.RELU, 4).AddLayer(ActivationType.TANH, 2).AddLayer(ActivationType.TANH, 2), LossType.MSE, OptimizerType.SGD);
 
             Assert.Throws<ArgumentException>(() => target.SoftUpdateFrom(differentShape, 0.5));
             Assert.Throws<ArgumentException>(() => target.SoftUpdateFrom(differentActivation, 0.5));
@@ -252,7 +252,7 @@ namespace NeuralNetwork.Tests
         [Fact]
         public void ZeroWeightMiniBatchIsSkipped()
         {
-            var network = new NN(new Layer(2, ActivationType.TANH, 3).AddLayer(ActivationType.LINEAR, 1), LossType.MSE, OptimizerType.SGD, 0.1);
+            var network = new NN(new DenseLayer(2, ActivationType.TANH, 3).AddLayer(ActivationType.LINEAR, 1), LossType.MSE, OptimizerType.SGD, 0.1);
             var reference = network.Clone();
             var zeroWeight = (input: new double[] { 1, -1 }, target: new double[] { 5 });
             var positive = (input: new double[] { 0.5, 0.2 }, target: new double[] { -1 });
@@ -290,7 +290,7 @@ namespace NeuralNetwork.Tests
         [Fact]
         public void LayerBackpropagateNeedsCurrentActivations()
         {
-            var layer = new Layer(2, ActivationType.TANH, 3).AddLayer(ActivationType.LINEAR, 1);
+            var layer = new DenseLayer(2, ActivationType.TANH, 3).AddLayer(ActivationType.LINEAR, 1);
             var input = Matrix.ConvertToMatrix(new double[] { 0.5, -0.5 });
             var error = Matrix.ConvertToMatrix(new double[] { 1.0 });
 

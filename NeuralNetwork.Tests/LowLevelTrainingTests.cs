@@ -76,7 +76,7 @@ namespace NeuralNetwork.Tests
             // L = sum over the samples and outputs of g * a, so dL/da = g, and the numerical
             // dL/dx needs nothing but Forward
             var network = new NN(
-                new Layer(2, ActivationType.TANH, 5).AddLayer(ActivationType.SIGMOID, 4).AddLayer(ActivationType.SOFTMAX, 2),
+                new DenseLayer(2, ActivationType.TANH, 5).AddLayer(ActivationType.SIGMOID, 4).AddLayer(ActivationType.SOFTMAX, 2),
                 LossType.MSE, OptimizerType.SGD);
             var (inputs, gradients) = LargeBatch(70);
 
@@ -107,9 +107,9 @@ namespace NeuralNetwork.Tests
         public void TrunkAndHeadTrainLikeOneNetwork()
         {
             var combined = TestHelpers.CreateXorNetwork();
-            var trunk = new NN(new Layer(2, ActivationType.LEAKY_RELU, 4).AddLayer(ActivationType.LEAKY_RELU, 8),
+            var trunk = new NN(new DenseLayer(2, ActivationType.LEAKY_RELU, 4).AddLayer(ActivationType.LEAKY_RELU, 8),
                                LossType.MSE, OptimizerType.ADAM, 0.01);
-            var head = new NN(new Layer(8, ActivationType.SOFTMAX, 2), LossType.MULTICLASS_CROSS_ENTROPY, OptimizerType.ADAM, 0.01);
+            var head = new NN(new DenseLayer(8, ActivationType.SOFTMAX, 2), LossType.MULTICLASS_CROSS_ENTROPY, OptimizerType.ADAM, 0.01);
             var weights = combined.GetWeightsFlattened();
             var offset = 0;
             trunk.SetWeightsFlattened(weights, ref offset);
@@ -134,8 +134,8 @@ namespace NeuralNetwork.Tests
         {
             // The derivative of LINEAR is 1, so dL/da given to a LINEAR output layer is dL/dz.
             // A SOFTMAX output layer given the same values as dL/dz must do exactly the same.
-            var softmax = new NN(new Layer(2, ActivationType.TANH, 5).AddLayer(ActivationType.SOFTMAX, 2), LossType.MSE, OptimizerType.SGD);
-            var linear = new NN(new Layer(2, ActivationType.TANH, 5).AddLayer(ActivationType.LINEAR, 2), LossType.MSE, OptimizerType.SGD);
+            var softmax = new NN(new DenseLayer(2, ActivationType.TANH, 5).AddLayer(ActivationType.SOFTMAX, 2), LossType.MSE, OptimizerType.SGD);
+            var linear = new NN(new DenseLayer(2, ActivationType.TANH, 5).AddLayer(ActivationType.LINEAR, 2), LossType.MSE, OptimizerType.SGD);
             var offset = 0;
             linear.SetWeightsFlattened(softmax.GetWeightsFlattened(), ref offset);
             var (inputs, gradients) = LargeBatch(70);
@@ -166,9 +166,9 @@ namespace NeuralNetwork.Tests
             // With SGD and a learning rate of 1, a step changes every parameter by minus its
             // mean gradient, which is compared with central finite differences of L.
             RandomGen.SetSeed(11);
-            var trunk = new NN(new Layer(2, ActivationType.TANH, 5).AddLayer(ActivationType.TANH, 4), LossType.MSE, OptimizerType.SGD, 1.0);
-            var actor = new NN(new Layer(4, ActivationType.SOFTMAX, 2), LossType.MULTICLASS_CROSS_ENTROPY, OptimizerType.SGD, 1.0);
-            var critic = new NN(new Layer(4, ActivationType.LINEAR, 1), LossType.MSE, OptimizerType.SGD, 1.0);
+            var trunk = new NN(new DenseLayer(2, ActivationType.TANH, 5).AddLayer(ActivationType.TANH, 4), LossType.MSE, OptimizerType.SGD, 1.0);
+            var actor = new NN(new DenseLayer(4, ActivationType.SOFTMAX, 2), LossType.MULTICLASS_CROSS_ENTROPY, OptimizerType.SGD, 1.0);
+            var critic = new NN(new DenseLayer(4, ActivationType.LINEAR, 1), LossType.MSE, OptimizerType.SGD, 1.0);
             var (inputs, actorGradients) = LargeBatch(20);
             var criticGradients = inputs.Select(_ => new[] { RandomGen.NextDouble() - 0.5 }).ToArray();
             var networks = new[] { trunk, actor, critic };
@@ -275,7 +275,7 @@ namespace NeuralNetwork.Tests
         [Fact]
         public void WeightChangesThroughTheSharedLayersInvalidateTheActivations()
         {
-            var layer = new Layer(2, ActivationType.TANH, 3).AddLayer(ActivationType.SOFTMAX, 2);
+            var layer = new DenseLayer(2, ActivationType.TANH, 3).AddLayer(ActivationType.SOFTMAX, 2);
             var network = new NN(layer, LossType.MULTICLASS_CROSS_ENTROPY, OptimizerType.SGD);
             var other = new NN(layer, LossType.MULTICLASS_CROSS_ENTROPY, OptimizerType.SGD);
 
@@ -287,7 +287,7 @@ namespace NeuralNetwork.Tests
         [Fact]
         public void TheSharedLayersKeepTheAccumulatedSampleCount()
         {
-            var layer = new Layer(2, ActivationType.TANH, 3).AddLayer(ActivationType.SOFTMAX, 2);
+            var layer = new DenseLayer(2, ActivationType.TANH, 3).AddLayer(ActivationType.SOFTMAX, 2);
             var network = new NN(layer, LossType.MULTICLASS_CROSS_ENTROPY, OptimizerType.ADAM, 0.01);
             var other = new NN(layer, LossType.MULTICLASS_CROSS_ENTROPY, OptimizerType.ADAM, 0.01);
             var reference = other.Clone();
