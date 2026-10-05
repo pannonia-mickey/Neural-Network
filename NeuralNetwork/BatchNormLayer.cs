@@ -42,10 +42,14 @@ namespace NeuralNetwork
     // running statistics are not parameters: no gradient, not in the flattened weights; but
     // a clone, the JSON and SoftUpdateFrom carry them, since the inference output needs them.
     // The variance everywhere is the biased one (divided by N, not N - 1).
-    // A batch of one sample (and one position) has variance 0 and xhat = 0: the output is
-    // just beta, and the layer learns nothing from it. NeuralNetwork splits a mini-batch
-    // into chunks of about equal size, so a single sample is left over only if a batch
-    // really is that small, and the statistics are those of a chunk (a "ghost batch").
+    // A training pass over one value per feature (one sample of a vector, which also is the
+    // last mini-batch when the batch size does not divide the training set) has no batch
+    // statistics: the variance would be 0 and xhat = 0, the output just beta, and the
+    // running averages would be pulled towards a single sample. So such a pass behaves like
+    // inference: it normalizes with the running statistics, leaves them unchanged and
+    // backpropagates through them as constants. NeuralNetwork splits a mini-batch into
+    // chunks of about equal size, so this only happens to a whole mini-batch of one sample,
+    // and the statistics are otherwise those of a chunk (a "ghost batch").
     //
     // Backward, per feature with N values (samples * positions), d = dL/dz, g = gamma and
     // inv = 1 / sqrt(variance + epsilon):
@@ -184,6 +188,8 @@ namespace NeuralNetwork
 
             int samples = inputs.Columns;
             int count = _positions * samples; // values per feature
+            // With a single value per feature there is nothing to take statistics of
+            bool batchStatistics = training && count > 1;
             var normalized = Matrix.Create(NumberOfOutputs, samples);
             var z = Matrix.Create(NumberOfOutputs, samples);
             var inverseDeviation = new double[_shape.Channels];
@@ -199,7 +205,7 @@ namespace NeuralNetwork
                 int to = from + count;
                 double mean, variance;
 
-                if (training)
+                if (batchStatistics)
                 {
                     double sum = 0.0;
                     for (int i = from; i < to; i++)
@@ -242,7 +248,7 @@ namespace NeuralNetwork
             _normalizedCache = normalized;
             _preActivationCache = z;
             _inverseDeviationCache = inverseDeviation;
-            _trainingCache = training;
+            _trainingCache = batchStatistics;
             _outputCache = _activation.Function(z);
             return _outputCache;
         }

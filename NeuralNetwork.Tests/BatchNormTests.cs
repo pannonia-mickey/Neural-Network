@@ -234,18 +234,83 @@ namespace NeuralNetwork.Tests
             }
         }
 
+        // One value per feature has no batch statistics (variance 0): the pass must behave
+        // like inference, and must not drag the running statistics towards the single sample
         [Fact]
-        public void TrainingStepOfOneSampleOutputsTheShift()
+        public void TrainingPassOfOneSampleUsesTheRunningStatistics()
         {
             var layer = WithRandomScaleAndShift(new BatchNormLayer(3, ActivationType.LINEAR), 7);
+            layer.RunningMean[0] = 1.0; layer.RunningMean[1] = -2.0; layer.RunningMean[2] = 0.5;
+            layer.RunningVariance[0] = 4.0; layer.RunningVariance[1] = 0.25; layer.RunningVariance[2] = 9.0;
+            var input = new double[] { 5, -2, 9 };
+            var error = new double[] { 1, 2, 3 };
+            var meanBefore = (double[])layer.RunningMean.Clone();
+            var varianceBefore = (double[])layer.RunningVariance.Clone();
 
-            var outputs = layer.Forward(Matrix.ConvertToMatrix(new double[] { 5, -2, 9 }), 0.0, training: true);
-            var inputError = layer.Backpropagate(Matrix.ConvertToMatrix(new double[] { 1, 2, 3 }));
+            var outputs = layer.Forward(Matrix.ConvertToMatrix(input), 0.0, training: true);
+            var inputError = layer.Backpropagate(Matrix.ConvertToMatrix(error));
 
-            // No spread, nothing to normalize: x - mean = 0, and the gradient with respect to
-            // the input has no component left (the output cannot change with the input)
-            Assert.Equal(ShiftOf(layer), outputs.ConvertToArray());
-            Assert.All(inputError.ConvertToArray(), v => Assert.Equal(0.0, v));
+            var expected = NaiveNormalize(new[] { input }, 3, 1, ScaleOf(layer), ShiftOf(layer), meanBefore, varianceBefore)[0];
+            Assert.Equal(expected, outputs.ConvertToArray());
+            Assert.Equal(meanBefore, layer.RunningMean);
+            Assert.Equal(varianceBefore, layer.RunningVariance);
+            // The statistics are constants, so dL/dx = gamma * inv * d
+            for (int f = 0; f < 3; f++)
+            {
+                Assert.Equal(ScaleOf(layer)[f] * error[f] / Math.Sqrt(varianceBefore[f] + EPSILON), inputError.Column(0)[f], 1e-12);
+            }
+        }
+
+        // An image has many values per feature even for one sample: batch statistics apply
+        [Fact]
+        public void TrainingPassOfOneImageUsesItsOwnStatistics()
+        {
+            var random = new Random(37);
+            var shape = new ImageShape(2, 3, 3);
+            var layer = new BatchNormLayer(shape, ActivationType.LINEAR);
+            var inputs = RandomBatch(random, 1, shape.Size);
+
+            var outputs = layer.Forward(Batch(inputs), 0.0, training: true);
+
+            AssertClose(NaiveNormalize(inputs, 2, 9, new double[] { 1, 1 }, new double[] { 0, 0 }), outputs, 1e-12);
+            Assert.NotEqual(new double[] { 0, 0 }, layer.RunningMean);
+        }
+
+        // The last mini-batch of an epoch has one sample when the batch size leaves a remainder
+        // of one. It must not touch the running statistics (the first layer sees the raw data,
+        // so the expected statistics are those of the other ten samples, whichever was left over).
+        [Fact]
+        public void OneSampleTailMiniBatchDoesNotChangeTheRunningStatistics()
+        {
+            RandomGen.SetSeed(63);
+            var random = new Random(38);
+            var data = RandomBatch(random, 11, 1, scale: 10.0).Select(x => (x, new double[] { 1.0 })).ToList();
+            var network = new NN(new BatchNormLayer(1, ActivationType.LINEAR).AddLayer(ActivationType.LINEAR, 1),
+                                 LossType.MSE, OptimizerType.SGD);
+            var norm = (BatchNormLayer)network.FirstLayer;
+
+            network.Train(data, 1, batchSize: 10);
+
+            var candidates = Enumerable.Range(0, 11).Select(tail =>
+            {
+                var (mean, variance) = Statistics(data.Where((_, i) => i != tail).Select(d => d.x).ToArray(), 0, 1);
+                return (mean: 0.1 * mean, variance: 0.9 + 0.1 * variance);
+            });
+            Assert.Contains(candidates, c => Math.Abs(c.mean - norm.RunningMean[0]) < 1e-9 && Math.Abs(c.variance - norm.RunningVariance[0]) < 1e-9);
+        }
+
+        // The same holds for the low-level API with a single sample
+        [Fact]
+        public void ForwardTrainingOfOneSampleKeepsTheRunningStatistics()
+        {
+            var network = new NN(new BatchNormLayer(2, ActivationType.LINEAR).AddLayer(ActivationType.LINEAR, 1),
+                                 LossType.MSE, OptimizerType.SGD);
+            var norm = (BatchNormLayer)network.FirstLayer;
+
+            network.ForwardTraining(new List<double[]> { new double[] { 7, -3 } });
+
+            Assert.Equal(new double[] { 0, 0 }, norm.RunningMean);
+            Assert.Equal(new double[] { 1, 1 }, norm.RunningVariance);
         }
 
         // Running statistics
@@ -425,8 +490,8 @@ namespace NeuralNetwork.Tests
         public void ParallelBatchMatchesTheNaiveImplementation()
         {
             var random = new Random(24);
-            var shape = new ImageShape(16, 16, 16);
-            const int samples = 64;
+            var shape = new ImageShape(32, 16, 16);
+            const int samples = 64; // 32 * 16 * 16 * 64 = 2^19 values, twice the ParallelWork threshold
             var layer = WithRandomScaleAndShift(new BatchNormLayer(shape, ActivationType.LINEAR), 25);
             var inputs = RandomBatch(random, samples, shape.Size);
             var errors = RandomBatch(random, samples, shape.Size, scale: 1.0, offset: 0.0);
@@ -434,8 +499,8 @@ namespace NeuralNetwork.Tests
             var outputs = layer.Forward(Batch(inputs), 0.0, training: true);
             var inputErrors = layer.Backpropagate(Batch(errors));
 
-            AssertClose(NaiveNormalize(inputs, 16, 256, ScaleOf(layer), ShiftOf(layer)), outputs, 1e-9);
-            AssertClose(NaiveBackward(inputs, errors, 16, 256, ScaleOf(layer)), inputErrors, 1e-9);
+            AssertClose(NaiveNormalize(inputs, 32, 256, ScaleOf(layer), ShiftOf(layer)), outputs, 1e-9);
+            AssertClose(NaiveBackward(inputs, errors, 32, 256, ScaleOf(layer)), inputErrors, 1e-9);
         }
 
         // The cache of an earlier pass stays valid when later passes change the running statistics
